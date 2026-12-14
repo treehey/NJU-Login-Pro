@@ -1,6 +1,6 @@
 {
   "name": "nju-login-pro",
-  "version": "6.5.1",
+  "version": "6.6.0",
   "private": true,
   "description": "Offline verification commands for the NJU Login Pro browser extension.",
   "license": "MIT",
@@ -18,7 +18,8 @@
     "verify:grab": "node --test --test-concurrency=1 tests/grab-task-model.test.cjs tests/grab-config-store.test.cjs tests/grab-auth-presentation.test.cjs tests/grab-login-shield.test.cjs tests/grab-verification-engine.test.cjs tests/grab-engine.test.cjs tests/grab-dom-adapter.test.cjs tests/grab-network-bridge.test.cjs tests/grab-course-provider.test.cjs tests/grab-task-session.test.cjs tests/grab-content-lifecycle.test.cjs tests/grab-timer-and-scheduler.test.cjs tests/grab-performance.test.cjs",
     "verify:click-captcha": "node --test tests/grab-click-captcha-lifecycle.test.cjs && node scripts/verify-captcha-test-context.mjs && node scripts/verify-click-captcha-sampler.mjs && node scripts/verify-click-captcha-solver.mjs && node scripts/verify-click-captcha-login-shield.mjs",
     "package:release": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-package.ps1",
-    "package:release:node": "node scripts/build-package.mjs"
+    "package:release:node": "node scripts/build-package.mjs",
+    "version:bump": "node scripts/bump-version.mjs"
   },
   "engines": {
     "node": ">=20"

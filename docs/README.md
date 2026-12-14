@@ -28,7 +28,7 @@
 
 ## 发布说明
 
-- [v6.5.1](RELEASE_NOTES_v6.5.1.md)
+- [v6.6.0](RELEASE_NOTES_v6.6.0.md)
 - [v6.5.0](RELEASE_NOTES_v6.5.0.md)
 - [v6.4.0](RELEASE_NOTES_v6.4.0.md)
 - [v6.3.4](RELEASE_NOTES_v6.3.4.md)

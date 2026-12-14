@@ -1,6 +1,6 @@
 # 发布流程
 
-发布由维护者执行。正式包必须来自 `scripts/build-package.ps1`，不得直接压缩仓库根目录。
+发布由维护者执行。正式包必须来自 `scripts/build-package.ps1` 或跨平台 `npm run package:release:node`（`scripts/build-package.mjs`），不得直接压缩仓库根目录。可使用 `npm run version:bump -- <patch|minor|major|x.y.z>` 同步版本号与发布文档骨架；推送 `v*.*.*` 标签后 `.github/workflows/release.yml` 也会自动执行校验、打包与发布。
 
 ## 版本号规则
 

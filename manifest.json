@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "NJU 自动登录助手",
   "description": "南大统一身份认证滑块与选课点击验证码本地自动登录助手，无需大模型 API。",
-  "version": "6.5.1",
+  "version": "6.6.0",
   "default_locale": "zh_CN",
   "icons": {
     "16": "icon16.png",

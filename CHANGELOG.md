@@ -4,24 +4,21 @@
 
 ## Unreleased
 
-- 自动登录专项全面升级：
-  - 新增共享模块 `auth-common.js`；主动退出登录（`/authserver/logout`）后自动触发 30 秒冷静期并同步跨标签页，彻底避免“刚点退出又被反向重登”，页面提供“立即自动登录”手动触发入口。
-  - 登录遮罩支持按 `Esc` 键或点击“手动接管”即时中止自动登录并解锁表单；自动识别 `?service=` 目标服务名展示，并支持在 Popup 配置“按站点跳过自动登录”（如财务平台等）。
-  - 后台无感登录支持解析返回 HTML 中的真实错误提示（密码错误/锁定/强改密/二次验证）与耗时，并在 Popup 新增“验证会话”一键测试刷新、近期登录活动耗时展示、南大常用服务一键直达（含智慧南雍、选课、办事大厅、教务、研究生、图书馆、云盘、邮箱、校园网）与 15 秒密码防窥自动遮掩。
-  - Service Worker 新增多标签页并发统一认证防踩踏锁（恢复多页时只由主标签页提交、其余页同步会话放行），并新增零额外权限的扩展图标实时角标（显示监控数、`✓`、登录恢复 `登` 或需处理 `!`）。
-- 全链路性能与体验优化：
-  - 认证热路径：`auth-login-fast.js` 改为增量 `<script>` 扫描，`auth-form-controller.js` 复用快速通道已加载配置与会话密码消除重复 IPC。
-  - Popup 渲染性能：修复打开 Popup 时误写 `storage.local` 的冗余写盘、消除重复后台查询与发布态无用开发探活，多选课标签页探活改为并行 `Promise.all` + 短缓存，列表/日志批量改用 `DocumentFragment` 消除 30x 同步回流；新增跟随系统与手动深色主题（同步覆盖 Popup 与课程雷达 Shadow DOM）。
-  - 选课页性能与内存：`grab-dom-adapter.js` 缓存 `studentInfo` JSON 解析（`O(N) -> O(1)`）、短路已选行检查并优先零回流 `textContent`；`grab-radar-ui.js` 引入按钮状态脏检查切断 MutationObserver 自我循环；进入已认证选课页后自动释放空闲 ONNX WASM Worker 并在后台静默态跳过无效轮询。
-  - CI 扩充为 Windows + Ubuntu 跨平台验证矩阵。
+## v6.6.0 - 2026-12-14
 
-## v6.5.1 - 2026-09-14
-
-- 发布包与仓库主干瘦身：移除已退出的旧版四位图形验证码 CNN/Tesseract 运行时、语言包和模型（完整历史审计记录保留在 `v6.5.0` 及更早 Git 历史中），不再进入 Manifest 或正式 ZIP。
-- 认证安全与并发加固：认证表单控制器独立为 `auth-form-controller.js`，新增服务端错误检测与短窗口提交熔断防止改密码后死循环锁号，统一有界遮罩自动释放；后台预认证升级为两段式串行状态队列消除并发竞态。
-- 选课监控架构全面模块化：拆解巨石脚本为 `grab-constants.js`、`grab-timer.js`（Web Worker 防后台标签页节流 + Web Audio 轻提示音）、`grab-scope-navigator.js`、`grab-config-store.js`（SW 单写者配置协调防并发覆盖）、`grab-dom-adapter.js`、`grab-radar-ui.js`（open Shadow DOM 隔离样式 `grab-radar-ui.css` 与轻量倒计时原地更新）与 `grab-recovery-coordinator.js`。
-- 可靠性与安全细节：修复 `VerificationEngine` 异步失败分类与判定优先级、`NetworkBridge` XHR 登录重定向检测与过期模板清理、`content-grab` 潜在 DOM XSS 与阻塞 `alert()`、以及 Popup CAS `?service=` 主机名误判。
-- Popup 与工程门禁升级：抽离 `popup.css` 并修复微字号与样式语法问题；新增“仅本次会话保存密码”、一键清除账号、提示音开关、配置 JSON 导入/导出与脱敏诊断复制；新增跨平台 Node 打包脚本 `scripts/build-package.mjs` 与静态代码质量门禁 `scripts/verify-code-quality.mjs`。
+- **发布包与仓库主干大幅瘦身**：移除已退出的旧版四位图形验证码 CNN/Tesseract 运行时、语言包与模型（完整历史保留在 `v6.5.0` 及更早 Git 历史中），Release ZIP 体积由约 18.6 MB 缩减至约 4.86 MB（减少约 74%）。
+- **自动登录专项全面升级**：
+  - 新增共享规则模块 `auth-common.js` 与独立表单控制器 `auth-form-controller.js`；新增服务端错误检测与短窗口提交熔断（登录后自动清零计数），防止改密码后死循环锁号。
+  - 彻底解决退出后被反向重登：在统一认证与选课系统已登录页面捕获“退出/注销”点击与 302 退登来源，自动进入 30 秒跨标签退登冷静期，右上角常驻提示并提供一键「立即自动登录」与关闭按钮。
+  - 加载遮罩支持按 `Esc` 键或点击“Esc 手动接管”即时解锁；自动显示 `?service=` 目标系统名称，并支持在 Popup 配置“按站点跳过自动登录”（如财务平台等）。
+  - 后台无感登录升级为两段式串行状态队列消除并发竞态，支持解析返回 HTML 精确错误原因（密码错误/锁定/强改密/二次验证）与耗时，并在 Popup 新增一键“验证会话”、近期登录耗时记录、多标签并发统一认证防踩踏锁与零额外权限扩展图标实时角标。
+- **选课监控架构模块化与强隔离**：
+  - 拆解巨石脚本为 `grab-constants.js`、`grab-timer.js`（Dedicated Web Worker 防后台标签页节流 + Web Audio 轻提示音）、`grab-scope-navigator.js`、`grab-config-store.js`（Service Worker 单写者配置协调防覆盖）、`grab-dom-adapter.js`、`grab-radar-ui.js`（open Shadow DOM 隔离样式 `grab-radar-ui.css` 与轻量局部倒计时）与 `grab-recovery-coordinator.js`。
+  - 修复 `VerificationEngine` 异步失败分类与优先级、`NetworkBridge` XHR 登录重定向检测与过期模板清理、以及潜在 DOM XSS 与阻塞 `alert()`。
+- **全链路性能、内存与界面升级**：
+  - 认证热路径改用增量 `<script>` 扫描并复用配置消除重复 IPC；选课页缓存 `studentInfo` JSON 解析（`O(N) → O(1)`）、短路已选行检查并引入按钮脏检查切断 MutationObserver 自我循环；进入已认证选课页后自动释放空闲 ONNX WASM Worker 降低常驻内存。
+  - Popup 抽离独立 `popup.css`，新增跟随系统与手动深色主题（同步覆盖课程雷达 Shadow DOM）、九宫格南大常用服务直达（含智慧南雍 `lms.nju.edu.cn`、选课、办事大厅、教务、研究生、图书馆、云盘、邮箱、校园网）、“仅本次会话保存密码”、15 秒密码防窥遮掩、一键清除账号、提示音开关、配置 JSON 导入/导出与一键复制脱敏诊断；修复首屏冗余写盘与并行探活性能。
+- **工程化与发布体系**：新增跨平台 Node 打包脚本 `scripts/build-package.mjs`、静态代码质量门禁 `scripts/verify-code-quality.mjs`、一键升版脚本 `scripts/bump-version.mjs`、Windows + Ubuntu 双平台 CI 验证矩阵与 `v*` Tag 自动发版工作流。
 
 ## v6.5.0 - 2026-09-01
 

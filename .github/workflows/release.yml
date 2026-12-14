@@ -1,0 +1,55 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+
+permissions:
+  contents: write
+
+jobs:
+  publish-release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Verify tag matches manifest version
+        run: |
+          TAG_VERSION="${GITHUB_REF_NAME#v}"
+          MANIFEST_VERSION="$(node -p "require('./manifest.json').version")"
+          echo "Tag version: $TAG_VERSION, Manifest version: $MANIFEST_VERSION"
+          test "$TAG_VERSION" = "$MANIFEST_VERSION"
+
+      - name: Run full offline verification
+        run: npm test
+
+      - name: Build release ZIP
+        run: npm run package:release:node
+
+      - name: Generate SHA-256 checksums
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          cd dist
+          sha256sum "NJU-Login-Pro-v${VERSION}.zip" > "SHA256SUMS.txt"
+          cat SHA256SUMS.txt
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          NOTES_FILE="docs/RELEASE_NOTES_v${VERSION}.md"
+          gh release create "$GITHUB_REF_NAME" \
+            "dist/NJU-Login-Pro-v${VERSION}.zip" \
+            "dist/SHA256SUMS.txt" \
+            --title "NJU Login Pro v${VERSION}" \
+            --notes-file "$NOTES_FILE"
