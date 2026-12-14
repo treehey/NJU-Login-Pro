@@ -10,7 +10,11 @@
     const AUTH_HISTORY_KEY = 'nju_auth_history_v1';
     const UI_THEME_KEY = 'nju_ui_theme';
     const LOGOUT_PAUSE_STORAGE_KEY = 'nju_auth_logout_pause_v1';
+    const SUBMIT_GUARD_STORAGE_KEY = 'nju_auth_submit_guard_v1';
+    const PEER_RELOAD_GUARD_STORAGE_KEY = 'nju_auth_peer_reload_v1';
     const LOGOUT_PAUSE_WINDOW_MS = 30000;
+    const LOGOUT_TEXT_PATTERN = /^(?:安全)?退出(?:登录)?$|^注销(?:登录)?$|^logout$|^sign\s*out$/i;
+    const LOGOUT_ATTR_PATTERN = /(?:^|[^a-z])(?:logout|logoff|signout)(?:[^a-z]|$)/i;
     const MAX_EXCLUDED_HOSTS = 50;
     const MAX_AUTH_HISTORY = 6;
 
@@ -223,15 +227,55 @@
         return null;
     }
 
-    function isLogoutReferrer(referrer) {
+    function isLogoutReferrer(referrer, currentUrl = '') {
+        if (currentUrl) {
+            try {
+                const parsedCurrent = new URL(String(currentUrl), AUTH_ORIGIN);
+                if (LOGOUT_ATTR_PATTERN.test(`${parsedCurrent.pathname}${parsedCurrent.search}`)) {
+                    return true;
+                }
+            } catch {}
+        }
         if (!referrer) return false;
         try {
             const parsed = new URL(String(referrer));
-            return parsed.hostname.toLowerCase() === 'authserver.nju.edu.cn'
-                && parsed.pathname.toLowerCase().includes('logout');
+            const host = parsed.hostname.toLowerCase();
+            const pathname = parsed.pathname.toLowerCase();
+            // 从统一认证已登录页面（非 /authserver/login，如 /authserver/index.do 或 /authserver/logout）
+            // 跳回登录页，本质上只发生在主动退出登录或会话注销场景（302 跳转会丢失 /logout 路径）。
+            if (host === 'authserver.nju.edu.cn' && pathname !== AUTH_LOGIN_PATH) {
+                return true;
+            }
+            if ((host === 'nju.edu.cn' || host.endsWith('.nju.edu.cn'))
+                && LOGOUT_ATTR_PATTERN.test(`${pathname}${parsed.search}`)) {
+                return true;
+            }
+            return false;
         } catch {
             return false;
         }
+    }
+
+    function isLogoutControlElement(target) {
+        if (!target || typeof target !== 'object') return false;
+        const candidate = typeof target.closest === 'function'
+            ? target.closest('a, button, [role="button"], [onclick], input[type="button"], input[type="submit"], li, [id*="logout" i], [class*="logout" i], [title*="退出"], [title*="注销"]') || target
+            : target;
+        const attrs = [
+            candidate.getAttribute?.('href'),
+            candidate.getAttribute?.('onclick'),
+            candidate.getAttribute?.('data-action'),
+            candidate.getAttribute?.('action'),
+            candidate.id,
+            typeof candidate.className === 'string' ? candidate.className : '',
+            candidate.getAttribute?.('title'),
+            candidate.getAttribute?.('aria-label')
+        ].filter(Boolean).join(' ');
+        if (LOGOUT_ATTR_PATTERN.test(attrs) || /(?:安全)?退出(?:登录)?|注销/.test(attrs)) {
+            return true;
+        }
+        const text = String(candidate.textContent || candidate.value || '').replace(/\s+/g, ' ').trim();
+        return text.length > 0 && text.length <= 16 && LOGOUT_TEXT_PATTERN.test(text);
     }
 
     function markLogoutPause(storage = global.sessionStorage, now = Date.now(), windowMs = LOGOUT_PAUSE_WINDOW_MS) {
@@ -297,6 +341,8 @@
         AUTH_HISTORY_KEY,
         UI_THEME_KEY,
         LOGOUT_PAUSE_STORAGE_KEY,
+        SUBMIT_GUARD_STORAGE_KEY,
+        PEER_RELOAD_GUARD_STORAGE_KEY,
         LOGOUT_PAUSE_WINDOW_MS,
         MAX_AUTH_HISTORY,
         AUTH_ERROR_SELECTORS,
@@ -310,6 +356,7 @@
         classifyAuthErrorText,
         classifyAuthHtmlResponse,
         isLogoutReferrer,
+        isLogoutControlElement,
         markLogoutPause,
         readLogoutPause,
         clearLogoutPause,

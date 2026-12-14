@@ -16,11 +16,13 @@
         EXCLUDED_HOSTS_KEY
     ];
     const SESSION_CREDENTIAL_ACTION = 'getSessionCredentials';
-    const SUBMIT_GUARD_KEY = 'nju_auth_submit_guard_v1';
+    const SUBMIT_GUARD_KEY = authCommon?.SUBMIT_GUARD_STORAGE_KEY || 'nju_auth_submit_guard_v1';
+    const PEER_RELOAD_KEY = authCommon?.PEER_RELOAD_GUARD_STORAGE_KEY || 'nju_auth_peer_reload_v1';
     const SUBMIT_GUARD_WINDOW_MS = 60000;
     const SUBMIT_GUARD_MAX_ATTEMPTS = 2;
+    const PEER_RELOAD_GUARD_MS = 15000;
     const DEFAULT_SHIELD_LEASE_MS = 15000;
-    const TAB_LEASE_WAIT_MS = 10000;
+    const TAB_LEASE_WAIT_MS = 8000;
     const FALLBACK_ERROR_SELECTORS = [
         '#showErrorTip',
         '#msg',
@@ -106,6 +108,25 @@
         }
     }
 
+    function hasRecentPeerReload() {
+        try {
+            const raw = Number(global.sessionStorage?.getItem(PEER_RELOAD_KEY) || 0);
+            if (!raw || Date.now() - raw > PEER_RELOAD_GUARD_MS) {
+                global.sessionStorage?.removeItem(PEER_RELOAD_KEY);
+                return false;
+            }
+            return true;
+        } catch {
+            return false;
+        }
+    }
+
+    function markPeerReloaded() {
+        try {
+            global.sessionStorage?.setItem(PEER_RELOAD_KEY, String(Date.now()));
+        } catch {}
+    }
+
     function detectAuthServerError(doc = global.document) {
         if (authCommon?.detectAuthServerError) return authCommon.detectAuthServerError(doc);
         if (!doc?.querySelectorAll) return '';
@@ -140,17 +161,20 @@
     }
 
     async function checkLogoutCooldown() {
-        if (authCommon?.isLogoutReferrer?.(global.document?.referrer)) {
+        if (authCommon?.isLogoutReferrer?.(global.document?.referrer, global.location?.href)) {
+            clearAuthSubmitGuard();
             authCommon.markLogoutPause(global.sessionStorage);
             void sendRuntimeMessageSafe({ action: 'authLogoutDetected' });
             return { paused: true, remainingMs: authCommon.LOGOUT_PAUSE_WINDOW_MS };
         }
         const localPause = authCommon?.readLogoutPause?.(global.sessionStorage);
         if (localPause) {
+            clearAuthSubmitGuard();
             return { paused: true, remainingMs: localPause.remainingMs };
         }
         const remote = await sendRuntimeMessageSafe({ action: 'getAuthLogoutPause' });
         if (remote?.ok && remote.paused) {
+            clearAuthSubmitGuard();
             return { paused: true, remainingMs: Math.max(0, Number(remote.remainingMs) || 0) };
         }
         return { paused: false, remainingMs: 0 };
@@ -160,6 +184,9 @@
         const response = await sendRuntimeMessageSafe({ action: 'acquireAuthTabLease' });
         // 测试环境或后台未响应时放行，不阻断单页正常登录。
         if (!response || response.ok !== true) return { acquired: true, waited: false };
+        if (response.peerCompleted) {
+            return { acquired: false, waited: false, peerCompleted: true };
+        }
         if (response.acquired) {
             activeTabLeaseId = String(response.leaseId || '');
             return { acquired: true, waited: false, leaseId: activeTabLeaseId };
@@ -459,7 +486,10 @@
 
     async function start() {
         mark('started');
-        if (global.location.pathname !== AUTH_LOGIN_PATH) return { kind: 'ignored' };
+        if (global.location.pathname !== AUTH_LOGIN_PATH) {
+            clearAuthSubmitGuard();
+            return { kind: 'ignored' };
+        }
 
         const serviceInfo = getServiceInfo();
         const settings = await global.chrome.storage.local.get(SETTINGS_KEYS);
@@ -536,8 +566,9 @@
             unlockLoginForm();
             return { kind: 'user-cancelled', username, serviceInfo, timings: { ...timings } };
         }
-        if (lease.peerCompleted) {
+        if (lease.peerCompleted && !hasRecentPeerReload()) {
             snapshot.phase = 'peer-completed';
+            markPeerReloaded();
             setAIStatus('统一认证已完成，正在跳转目标页面…', 'success', 4000);
             try {
                 global.location?.reload?.();

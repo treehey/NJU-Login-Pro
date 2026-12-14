@@ -328,7 +328,7 @@ function createControllerHarness(settings = eligibleSettings(), options = {}) {
   assert.equal(harness.authenticateCalls, 2, 'Manual retry must bypass one-shot attempted lockout.');
 }
 
-// 多标签页 SSO 并发防踩踏锁与扩展图标角标状态计算。
+// 多标签页 SSO 并发防踩踏锁（同标签页绝不误判 peerCompleted、等待标签页最多重刷一次）与扩展图标角标状态计算。
 {
   let currentNow = 1000;
   const coordinator = runtime.createAuthTabCoordinator({ now: () => currentNow });
@@ -337,9 +337,17 @@ function createControllerHarness(settings = eligibleSettings(), options = {}) {
   const second = coordinator.acquire(102);
   assert.equal(second.acquired, false);
   assert.equal(second.peerCompleted, false);
-  coordinator.release(first.leaseId, true);
+  coordinator.markAuthenticated(101);
+  // 同一标签页（101）退出后再回到登录页，绝不能收到 peerCompleted 导致反复重载循环。
+  const sameTabAfterLogout = coordinator.acquire(101);
+  assert.equal(sameTabAfterLogout.peerCompleted, false);
+  assert.equal(sameTabAfterLogout.acquired, true);
+  coordinator.release(sameTabAfterLogout.leaseId, false, 101);
+  // 并发等待的其他标签页（102）只会被通知一次 peerCompleted，第二次不会循环刷新。
   const siblingAfterDone = coordinator.acquire(102);
   assert.equal(siblingAfterDone.peerCompleted, true);
+  const siblingSecondTry = coordinator.acquire(102);
+  assert.equal(siblingSecondTry.peerCompleted, false);
   currentNow += 10000;
   const later = coordinator.acquire(103);
   assert.equal(later.acquired, true);

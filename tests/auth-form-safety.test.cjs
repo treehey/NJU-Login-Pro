@@ -93,6 +93,7 @@ function createDomSandbox({
         if (sel === '[data-nju-captcha-status-icon]') return this.children[0];
         if (sel === '[data-nju-captcha-status-text]') return this.children[1];
         if (sel === '[data-nju-captcha-status-action]') return this.children[2] || null;
+        if (sel === '[data-nju-captcha-status-close]') return this.children[3] || null;
         return null;
       }
     };
@@ -361,4 +362,96 @@ test('auth-form-controller reuses fast-path settings without redundant storage r
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(harness.storageGetCalls, 1, 'document_idle controller should reuse fast-path prepared settings');
   assert.equal(harness.submitCalls, 1);
+});
+
+test('302 logout from authserver index.do pauses auto re-login and exposes persistent manual login button', async () => {
+  const sessionStore = new Map();
+  sessionStore.set('nju_auth_submit_guard_v1', JSON.stringify({
+    username: '201250001',
+    count: 1,
+    lastAt: Date.now()
+  }));
+  const harness = createDomSandbox({
+    referrer: 'https://authserver.nju.edu.cn/authserver/index.do',
+    sessionStore
+  });
+  harness.runCommon();
+  harness.runFast();
+  harness.runController();
+  const outcome = await harness.sandbox.NjuAuthLoginFastPath.getResult();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(outcome.kind, 'logout-paused');
+  assert.equal(harness.submitCalls, 0, '302 logout from authserver index.do must not auto re-login');
+  assert.equal(sessionStore.has('nju_auth_submit_guard_v1'), false, 'logout pause must clear prior submit guard');
+
+  const notice = harness.documentRef.getElementById('nju-captcha-status-notice');
+  const actionBtn = notice.querySelector('[data-nju-captcha-status-action]');
+  assert.ok(actionBtn && actionBtn.textContent === '立即自动登录', 'must expose a persistent one-click auto-login button');
+  actionBtn.onclick({ preventDefault() {} });
+  await new Promise(resolve => setImmediate(resolve));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(harness.submitCalls, 1, 'clicking manual auto-login button must submit cleanly');
+});
+
+test('auth-blocked state still exposes a persistent manual auto-login trigger button', async () => {
+  const sessionStore = new Map();
+  sessionStore.set('nju_auth_submit_guard_v1', JSON.stringify({
+    username: '201250001',
+    count: 2,
+    lastAt: Date.now()
+  }));
+  const harness = createDomSandbox({ sessionStore });
+  harness.runCommon();
+  harness.runFast();
+  harness.runController();
+  await harness.sandbox.NjuAuthLoginFastPath.getResult();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(harness.submitCalls, 0);
+
+  const notice = harness.documentRef.getElementById('nju-captcha-status-notice');
+  const actionBtn = notice.querySelector('[data-nju-captcha-status-action]');
+  assert.ok(actionBtn && actionBtn.textContent === '立即自动登录', 'paused loop-guard notice must still provide an auto-login button');
+  actionBtn.onclick({ preventDefault() {} });
+  await new Promise(resolve => setImmediate(resolve));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(harness.submitCalls, 1, 'manual trigger must clear guard and submit');
+});
+
+test('post-login authserver page clears submit guard and detects logout buttons accurately', () => {
+  const sessionStore = new Map();
+  sessionStore.set('nju_auth_submit_guard_v1', JSON.stringify({
+    username: '201250001',
+    count: 2,
+    lastAt: Date.now()
+  }));
+  const harness = createDomSandbox({
+    pathname: '/authserver/index.do',
+    sessionStore
+  });
+  harness.runCommon();
+  harness.runFast();
+  assert.equal(sessionStore.has('nju_auth_submit_guard_v1'), false, 'post-login page must clear stale submit guard');
+
+  const common = harness.sandbox.NjuAuthCommon;
+  assert.equal(common.isLogoutControlElement({ textContent: '安全退出', getAttribute: () => null }), true);
+  assert.equal(common.isLogoutControlElement({ textContent: '', getAttribute: k => (k === 'href' ? '/authserver/logout' : null) }), true);
+  assert.equal(common.isLogoutControlElement({ textContent: '登录', getAttribute: () => null }), false);
+});
+
+test('peer-completed reload is strictly one-shot and never loops', async () => {
+  let reloads = 0;
+  const sessionStore = new Map();
+  sessionStore.set('nju_auth_peer_reload_v1', String(Date.now()));
+  const harness = createDomSandbox({
+    sessionStore,
+    runtimeHandler: async msg => {
+      if (msg?.action === 'acquireAuthTabLease') return { ok: true, acquired: false, peerCompleted: true };
+      return { ok: false };
+    }
+  });
+  harness.sandbox.location.reload = () => { reloads += 1; };
+  harness.runCommon();
+  harness.runFast();
+  await harness.sandbox.NjuAuthLoginFastPath.getResult();
+  assert.equal(reloads, 0, 'tab that already reloaded for peer completion must never enter a reload loop');
 });

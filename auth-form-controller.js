@@ -103,9 +103,20 @@
         const actionBtn = document.createElement('button');
         actionBtn.type = 'button';
         actionBtn.dataset.njuCaptchaStatusAction = 'true';
-        actionBtn.style.cssText = 'display:none;flex:0 0 auto;padding:4px 10px;border:0;border-radius:999px;background:#634798;color:#fff;font:600 12px/1.2 -apple-system,BlinkMacSystemFont,sans-serif;cursor:pointer';
+        actionBtn.style.cssText = 'display:none;flex:0 0 auto;padding:5px 11px;border:0;border-radius:999px;background:#634798;color:#fff;font:600 12px/1.2 -apple-system,BlinkMacSystemFont,sans-serif;cursor:pointer';
 
-        notice.append(indicator, text, actionBtn);
+        const closeBtn = document.createElement('button');
+        closeBtn.type = 'button';
+        closeBtn.dataset.njuCaptchaStatusClose = 'true';
+        closeBtn.textContent = '×';
+        closeBtn.setAttribute('aria-label', '关闭提示');
+        closeBtn.style.cssText = 'display:none;flex:0 0 auto;width:22px;height:22px;padding:0;border:0;border-radius:50%;background:rgba(15,23,42,0.08);color:#4b5563;font:700 14px/22px system-ui;cursor:pointer';
+        closeBtn.onclick = event => {
+            event?.preventDefault?.();
+            hideCaptchaStatus();
+        };
+
+        notice.append(indicator, text, actionBtn, closeBtn);
         document.body.appendChild(notice);
 
         if (!document.getElementById('nju-captcha-status-style')) {
@@ -127,6 +138,7 @@
         const indicator = notice.querySelector('[data-nju-captcha-status-icon]');
         const text = notice.querySelector('[data-nju-captcha-status-text]');
         const actionBtn = notice.querySelector?.('[data-nju-captcha-status-action]');
+        const closeBtn = notice.querySelector?.('[data-nju-captcha-status-close]');
         const colors = {
             loading: '#634798',
             success: '#14804a',
@@ -146,15 +158,20 @@
         if (actionBtn) {
             if (action?.label && typeof action.onClick === 'function') {
                 actionBtn.textContent = action.label;
+                actionBtn.disabled = false;
                 actionBtn.style.display = 'inline-flex';
                 actionBtn.onclick = event => {
                     event?.preventDefault?.();
+                    actionBtn.disabled = true;
                     action.onClick();
                 };
             } else {
                 actionBtn.style.display = 'none';
                 actionBtn.onclick = null;
             }
+        }
+        if (closeBtn) {
+            closeBtn.style.display = state !== 'loading' && autoHideMs === 0 ? 'inline-flex' : 'none';
         }
 
         notice.style.display = 'flex';
@@ -312,7 +329,8 @@
         const encrypted = await sliderRuntime.encryptForPage(context.password.value, context.passwordSalt.value);
         setNativeFieldValue(context.encryptedPassword, encrypted);
         recordAuthSubmitAttempt(context.username.value.trim());
-        window.NjuAuthLoginFastPath?.releaseMultiTabLease?.(true);
+        // 不在表单提交前提前宣告 peerCompleted，避免服务端拒绝或同标签页退出时误触发刷新循环；
+        // 真正的认证成功由登录后页面（auth-prewarm-bridge.js）上报 authLoginSucceeded。
         reportAuthEvent({
             status: 'success',
             serviceInfo: meta.serviceInfo,
@@ -350,7 +368,22 @@
         }
     }
 
-    function pauseForAuthFailure(reason, meta = {}) {
+    function createManualLoginAction(settings, context, label = '立即自动登录') {
+        if (!settings || !context) return null;
+        return {
+            label,
+            onClick: () => {
+                authCommon?.clearLogoutPause?.(global.sessionStorage);
+                window.NjuAuthLoginFastPath?.clearAuthSubmitGuard?.();
+                try {
+                    global.chrome?.runtime?.sendMessage?.({ action: 'clearAuthLogoutPause' })?.catch?.(() => {});
+                } catch {}
+                void solveSliderAuthentication(settings, context, { bypassGuards: true });
+            }
+        };
+    }
+
+    function pauseForAuthFailure(reason, settings, context, meta = {}) {
         window.NjuAuthLoginFastPath?.releaseMultiTabLease?.(false);
         unlockFastShield();
         reportAuthEvent({
@@ -359,10 +392,17 @@
             durationMs: meta.durationMs ?? 0,
             reason: reason || '检测到登录失败，已暂停自动提交以防锁号'
         });
-        showCaptchaStatus(reason || '检测到登录失败，已暂停自动提交以防锁号', 'error', 7000);
+        // 保持常驻提示并提供一键手动触发入口（附关闭按钮），避免用户卡在登录页找不到自动登录入口。
+        showCaptchaStatus(
+            reason || '检测到登录失败，已暂停自动提交以防锁号',
+            'error',
+            0,
+            createManualLoginAction(settings, context, '立即自动登录')
+        );
     }
 
     function showPausedWithManualTrigger(message, settings, context, status, meta = {}) {
+        window.NjuAuthLoginFastPath?.releaseMultiTabLease?.(false);
         unlockFastShield();
         reportAuthEvent({
             status,
@@ -370,16 +410,12 @@
             durationMs: meta.durationMs ?? 0,
             reason: message
         });
-        showCaptchaStatus(message, 'warning', 9000, {
-            label: '立即自动登录',
-            onClick: () => {
-                authCommon?.clearLogoutPause?.(global.sessionStorage);
-                try {
-                    global.chrome?.runtime?.sendMessage?.({ action: 'clearAuthLogoutPause' })?.catch?.(() => {});
-                } catch {}
-                void solveSliderAuthentication(settings, context, { bypassGuards: true });
-            }
-        });
+        showCaptchaStatus(
+            message,
+            'warning',
+            0,
+            createManualLoginAction(settings, context, '立即自动登录')
+        );
     }
 
     async function solveSliderAuthentication(settings, context, options = {}) {
@@ -401,11 +437,11 @@
         if (!options.bypassGuards) {
             const serverError = detectAuthServerError();
             if (serverError) {
-                pauseForAuthFailure(`检测到登录错误（${serverError}），已暂停自动提交以防锁号`, { serviceInfo });
+                pauseForAuthFailure(`检测到登录错误（${serverError}），已暂停自动提交以防锁号`, settings, context, { serviceInfo });
                 return;
             }
             if (isAuthLoopBlocked(username)) {
-                pauseForAuthFailure('短时间内多次自动登录未成功，已暂停以防锁号，请核对密码', { serviceInfo });
+                pauseForAuthFailure('短时间内多次自动登录未成功，已暂停以防锁号，请核对密码', settings, context, { serviceInfo });
                 return;
             }
         }
@@ -523,7 +559,7 @@
             return true;
         }
         if (outcome.kind === 'auth-blocked') {
-            pauseForAuthFailure(outcome.error || '检测到登录失败，已暂停自动提交以防锁号', meta);
+            pauseForAuthFailure(outcome.error || '检测到登录失败，已暂停自动提交以防锁号', settings, context, meta);
             return true;
         }
         if (['ignored', 'skipped', 'not-slider', 'error'].includes(outcome.kind)) {
@@ -533,7 +569,7 @@
 
         const serverError = detectAuthServerError();
         if (serverError) {
-            pauseForAuthFailure(`检测到登录错误（${serverError}），已暂停自动提交以防锁号`, meta);
+            pauseForAuthFailure(`检测到登录错误（${serverError}），已暂停自动提交以防锁号`, settings, context, meta);
             return true;
         }
 
@@ -544,7 +580,7 @@
         }
         const currentUsername = context.username.value.trim();
         if (isAuthLoopBlocked(currentUsername)) {
-            pauseForAuthFailure('短时间内多次自动登录未成功，已暂停以防锁号，请核对密码', meta);
+            pauseForAuthFailure('短时间内多次自动登录未成功，已暂停以防锁号，请核对密码', settings, context, meta);
             return true;
         }
         if (outcome.username && currentUsername !== outcome.username) {

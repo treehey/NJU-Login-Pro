@@ -1175,6 +1175,7 @@ async function runClickCaptchaSolver({ allowAutoClick = false, force = false } =
 async function pollClickCaptchaSolver() {
   if (!clickCaptchaSolver.enabled || clickCaptchaCapture.enabled) return;
   if (suspendClickCaptchaSolverOnAuthenticatedPage()) return;
+  if (typeof isXkLogoutPaused === 'function' && isXkLogoutPaused()) return;
   if (clickCaptchaSolver.running) return;
   const target = findClickCaptchaElement();
   if (!target || !isReadyClickCaptchaElement(target)) return;
@@ -1599,6 +1600,102 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   return undefined;
 });
 
+// 选课系统主动退出登录保护：用户在已登录页点击“退出/注销”后暂停自动重登，并提供一键恢复按钮。
+const XK_LOGOUT_PAUSE_KEY = 'nju_xk_logout_pause_v1';
+const XK_LOGOUT_PAUSE_WINDOW_MS = 30000;
+const XK_LOGOUT_TEXT_PATTERN = /^(?:安全)?退出(?:登录)?$|^注销(?:登录)?$|^logout$/i;
+
+function markXkLogoutPause() {
+  try {
+    sessionStorage.setItem(XK_LOGOUT_PAUSE_KEY, JSON.stringify({
+      until: Date.now() + XK_LOGOUT_PAUSE_WINDOW_MS
+    }));
+  } catch {}
+  try {
+    chrome.runtime?.sendMessage?.({ action: 'authLogoutDetected' })?.catch?.(() => {});
+  } catch {}
+}
+
+function clearXkLogoutPause() {
+  try {
+    sessionStorage.removeItem(XK_LOGOUT_PAUSE_KEY);
+  } catch {}
+  document.getElementById('nju-xk-logout-notice')?.remove();
+}
+
+function renderXkLogoutNotice() {
+  if (!document.body || document.getElementById('nju-xk-logout-notice')) return;
+  const notice = document.createElement('div');
+  notice.id = 'nju-xk-logout-notice';
+  notice.setAttribute('role', 'status');
+  notice.style.cssText = 'position:fixed;top:16px;right:24px;z-index:2147483647;display:flex;align-items:center;gap:10px;padding:10px 14px;border-radius:999px;border:1px solid rgba(15,23,42,0.12);background:rgba(250,251,253,0.94);color:#1d1d1f;font:600 13px/1.3 -apple-system,BlinkMacSystemFont,sans-serif;box-shadow:0 10px 28px rgba(0,0,0,0.12)';
+  const text = document.createElement('span');
+  text.textContent = '已退出选课系统，本次暂停自动登录';
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.textContent = '立即自动登录';
+  btn.style.cssText = 'padding:5px 11px;border:0;border-radius:999px;background:#634798;color:#fff;font:600 12px/1.2 -apple-system,BlinkMacSystemFont,sans-serif;cursor:pointer';
+  btn.addEventListener('click', () => {
+    clearXkLogoutPause();
+    void runClickCaptchaSolver({ allowAutoClick: true, force: true });
+  });
+  const close = document.createElement('button');
+  close.type = 'button';
+  close.textContent = '×';
+  close.setAttribute('aria-label', '关闭提示');
+  close.style.cssText = 'width:22px;height:22px;padding:0;border:0;border-radius:50%;background:rgba(15,23,42,0.08);color:#4b5563;font:700 14px/22px system-ui;cursor:pointer';
+  close.addEventListener('click', () => notice.remove());
+  notice.append(text, btn, close);
+  document.body.appendChild(notice);
+}
+
+function isXkLogoutPaused() {
+  // 正在执行抢课掉线自动恢复时不被旧退登标记阻断。
+  if (typeof grabAuthRecovery !== 'undefined' && grabAuthRecovery?.pending) return false;
+  try {
+    const raw = sessionStorage.getItem(XK_LOGOUT_PAUSE_KEY);
+    if (!raw) return false;
+    const parsed = JSON.parse(raw);
+    const until = Number(parsed?.until) || 0;
+    if (!until || until <= Date.now()) {
+      sessionStorage.removeItem(XK_LOGOUT_PAUSE_KEY);
+      document.getElementById('nju-xk-logout-notice')?.remove();
+      return false;
+    }
+    grabLoginShield.clear();
+    renderXkLogoutNotice();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function installXkLogoutIntentWatcher() {
+  if (!document?.addEventListener) return;
+  const handleIntent = event => {
+    if (event?.isTrusted === false) return;
+    if (!isGrabAuthenticatedPage()) return;
+    const el = event?.target?.closest?.('a, button, [role="button"], [onclick], li, span, [id*="logout" i], [class*="logout" i], [title*="退出"], [title*="注销"]');
+    if (!el || el.closest?.('.nju-grab-status-panel, #nju-grab-radar-host')) return;
+    const attrs = [
+      el.getAttribute?.('href'),
+      el.getAttribute?.('onclick'),
+      el.id,
+      typeof el.className === 'string' ? el.className : '',
+      el.getAttribute?.('title')
+    ].filter(Boolean).join(' ');
+    const text = String(el.textContent || '').replace(/\s+/g, ' ').trim();
+    if (/logout|logoff|signout/i.test(attrs)
+      || /(?:安全)?退出(?:登录)?|注销/.test(attrs)
+      || (text.length > 0 && text.length <= 16 && XK_LOGOUT_TEXT_PATTERN.test(text))) {
+      markXkLogoutPause();
+    }
+  };
+  document.addEventListener('pointerdown', handleIntent, true);
+  document.addEventListener('click', handleIntent, true);
+}
+
 // 迁移：清除旧版单 key 数组格式的残留数据（v5.0 之前的格式）
 storageRemove(['nju_click_captcha_samples_v1']).catch(() => {});
+installXkLogoutIntentWatcher();
 void Promise.resolve(grabTaskRestoreReady).finally(() => initializeClickCaptchaSolver());

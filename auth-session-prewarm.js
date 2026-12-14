@@ -67,18 +67,26 @@ if (typeof importScripts === 'function') {
             && Boolean(settings?.nju_pass);
     }
 
-    // 多标签页并发统一认证防踩踏锁：恢复多个南大标签页时只允许一个主标签页执行提交。
+    // 多标签页并发统一认证防踩踏锁：恢复多个南大标签页时只允许一个主标签页执行提交；
+    // 严格按 tabId 隔离：绝不对刚完成认证的同一标签页返回 peerCompleted，且每个等待标签页最多只放行一次，
+    // 从根源杜绝同标签页“退出登录 -> 无限刷新”死循环。
     function createAuthTabCoordinator(options = {}) {
         const now = typeof options.now === 'function' ? options.now : () => Date.now();
-        const leaseTtlMs = Math.max(2000, Number(options.leaseTtlMs) || 12000);
-        const completionReuseMs = Math.max(1000, Number(options.completionReuseMs) || 8000);
+        const leaseTtlMs = Math.max(2000, Number(options.leaseTtlMs) || 8000);
+        const completionReuseMs = Math.max(1000, Number(options.completionReuseMs) || 6000);
         let sequence = 0;
         let activeLease = null;
-        let lastCompletedAt = 0;
+        let lastCompletion = null;
 
         function acquire(tabId) {
             const current = now();
-            if (lastCompletedAt > 0 && current - lastCompletedAt <= completionReuseMs) {
+            if (lastCompletion
+                && current - lastCompletion.at <= completionReuseMs
+                && tabId !== null && tabId !== undefined
+                && lastCompletion.tabId !== null && lastCompletion.tabId !== undefined
+                && tabId !== lastCompletion.tabId
+                && !lastCompletion.reloadedTabIds.has(tabId)) {
+                lastCompletion.reloadedTabIds.add(tabId);
                 return { ok: true, acquired: false, peerCompleted: true };
             }
             if (activeLease && activeLease.expiresAt > current && activeLease.tabId !== tabId) {
@@ -93,22 +101,41 @@ if (typeof importScripts === 'function') {
             return { ok: true, acquired: true, peerCompleted: false, leaseId: activeLease.leaseId };
         }
 
-        function release(leaseId, completed = false) {
+        function release(leaseId, completed = false, tabId = null) {
+            const ownerTabId = tabId ?? activeLease?.tabId ?? null;
             if (activeLease && (!leaseId || activeLease.leaseId === leaseId)) {
                 activeLease = null;
             }
-            if (completed) {
-                lastCompletedAt = now();
+            if (completed && ownerTabId !== null && ownerTabId !== undefined) {
+                lastCompletion = {
+                    tabId: ownerTabId,
+                    at: now(),
+                    reloadedTabIds: new Set()
+                };
+            }
+            return { ok: true };
+        }
+
+        function markAuthenticated(tabId) {
+            if (activeLease && (tabId === null || tabId === undefined || activeLease.tabId === tabId)) {
+                activeLease = null;
+            }
+            if (tabId !== null && tabId !== undefined) {
+                lastCompletion = {
+                    tabId,
+                    at: now(),
+                    reloadedTabIds: new Set()
+                };
             }
             return { ok: true };
         }
 
         function reset() {
             activeLease = null;
-            lastCompletedAt = 0;
+            lastCompletion = null;
         }
 
-        return Object.freeze({ acquire, release, reset });
+        return Object.freeze({ acquire, release, markAuthenticated, reset });
     }
 
     function createAuthSessionPrewarmer(deps) {
@@ -590,11 +617,19 @@ if (typeof importScripts === 'function') {
             return undefined;
         }
         if (message?.action === 'releaseAuthTabLease') {
-            sendResponse(tabCoordinator.release(message.leaseId, false));
+            sendResponse(tabCoordinator.release(message.leaseId, false, sender?.tab?.id ?? null));
             return undefined;
         }
         if (message?.action === 'completeAuthTabLease') {
-            sendResponse(tabCoordinator.release(message.leaseId, true));
+            sendResponse(tabCoordinator.release(message.leaseId, true, sender?.tab?.id ?? null));
+            return undefined;
+        }
+        if (message?.action === 'authLoginSucceeded') {
+            if (isTrustedCredentialSender(sender)) {
+                tabCoordinator.markAuthenticated(sender?.tab?.id ?? null);
+                chromeApi.storage.session.remove(LOGOUT_PAUSE_KEY).catch(() => {});
+            }
+            sendResponse({ ok: true });
             return undefined;
         }
         if (message?.action === 'syncActionBadge') {
