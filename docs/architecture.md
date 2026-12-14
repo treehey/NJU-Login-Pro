@@ -21,7 +21,7 @@ flowchart LR
     X <--> XS
 
     A[认证页内容脚本] <--> AS[authserver.nju.edu.cn]
-    A --> L[本地滑块 / CNN / OCR]
+    A --> L[本地滑块验证]
     S --> A
 
     S --> B[Service Worker<br>auth-session-prewarm.js]
@@ -38,20 +38,27 @@ flowchart LR
 | 区域 | 主要文件 | 职责 |
 | --- | --- | --- |
 | 扩展入口 | `manifest.json` | 权限、内容脚本、后台 Worker 和可访问资源 |
-| 用户界面 | `popup.html`, `popup.js` | 配置、状态、关键词与精确教学班目标、人工诊断入口 |
+| 用户界面 | `popup.html`, `popup.css`, `popup.js` | 配置、状态、关键词与精确教学班目标、会话密码选项、配置导入/导出与脱敏诊断入口 |
+| 抢课共享常量 | `grab-constants.js` | 课程分类、旧别名映射、公共课限流边界与结构化延后原因单一事实源 |
+| 防节流定时器与提示音 | `grab-timer.js` | 基于 Dedicated Web Worker 的防后台标签页节流定时调度器与零依赖 Web Audio 轻提示音 |
+| 分类导航器 | `grab-scope-navigator.js` | 原生课程分类标签识别、安全事件派发、高亮与路径跳转 |
 | 抢课任务模型 | `grab-task-model.js` | 版本化配置、旧关键词迁移、目标去重、精确教学班身份和持久化白名单 |
-| 认证快路径 | `auth-login-fast.js` | 页面早期读取配置并启动认证检查 |
+| 配置单写者协调器 | `grab-config-store.js` | 在 Service Worker 内串行化 Popup 与多选课标签页的课程配置修改，防止并发读-改-写覆盖 |
+| 认证快路径 | `auth-login-fast.js` | 页面早期读取配置、有界遮罩与错误熔断并启动认证检查 |
 | 认证滑块 | `auth-slider-captcha.js` | 挑战解析、缺口定位、轨迹生成和验证协议 |
-| 后台预认证 | `auth-session-prewarm.js`, `auth-background-login.js` | 每浏览器会话一次的可选后台认证、超时和取消 |
-| 旧版认证兼容 | `content.js`, `captcha-cnn.js`, `tesseract.min.js` | 四位图形验证码 CNN/OCR 路径 |
-| 抢课引擎 | `grab-engine.js` | 不可变任务配置、候选状态、提交验证、瞬时错误退避、取消代次和固定周期调度 |
-| 课程查询提供器 | `grab-course-provider.js` | 正常规模任务的全目标串行查询、超出安全上限后的分批选择、网络候选归一化、可用教学班 DOM 物化、无模板时的 DOM 回退，以及不含课程内容和请求数据的聚合诊断 |
-| 结果验证引擎 | `grab-verification-engine.js` | 通过单一 `evaluate()` interface 统一 DOM 已选证据、页面反馈、提交响应和精确教学班异步状态；输出标准结果或保持待定 |
-| 选课网络桥 | `grab-network-bridge.js` | 在 MAIN world 观察既有请求；内部按 `queryScope` 分开复用原生课程查询模板并只返回课程候选白名单，同时传递脱敏提交结果 |
+| 后台预认证 | `auth-session-prewarm.js`, `auth-background-login.js` | 每浏览器会话一次的可选后台认证（两段式串行状态队列防并发竞态）、超时、取消与受控会话凭证读取 |
+| 认证表单控制器 | `auth-form-controller.js` | 复用快速认证结果、检测服务端错误与短窗口循环熔断并提交新版滑块登录表单；失败时转官方人工验证 |
+| 抢课引擎 | `grab-engine.js` | 不可变任务配置、候选状态、结构化延后信息、提交验证、瞬时错误退避、取消代次、事件钩子和固定周期调度 |
+| 课程查询提供器 | `grab-course-provider.js` | 正常规模任务的全目标串行查询、优先级分桶轮转、网络候选归一化、公共课冷却 `nextEligibleAt` 透传、可用教学班 DOM 物化、无模板时的 DOM 回退，以及聚合诊断 |
+| 结果验证引擎 | `grab-verification-engine.js` | 通过单一 `evaluate()` interface 统一 DOM 已选证据、精确教学班异步状态、提交响应与页面反馈；输出标准结果或保持待定 |
+| 选课网络桥 | `grab-network-bridge.js` | 在 MAIN world 观察既有 XHR/fetch 请求（含 `responseURL` 重定向与切批次清理）；内部按 `queryScope` 分开复用原生课程查询模板并只返回课程候选白名单，同时传递脱敏提交结果 |
 | 抢课会话恢复 | `grab-task-session.js` | 在 Service Worker 中校验并保存版本化运行快照、登录恢复检查点、标签页执行权和修订号，页面重载后恢复任务 |
-| 选课页面 | `content-grab.js`, `grab-page-ui.css` | 课程 DOM 适配器、教学班加入与逐目标状态、可折叠课程雷达、可整体关闭的选课增强控件、点击验证码控制，以及登录页、轮次预备页和课程页之间的同标签页任务恢复协调 |
+| 选课 DOM 适配器 | `grab-dom-adapter.js` | 选课页面状态识别、课程行候选提取、专业课展开、原生提交执行与结果弹窗清理 |
+| 课程雷达界面 | `grab-radar-ui.js`, `grab-radar-ui.css`, `grab-page-ui.css` | 基于 open Shadow DOM 强隔离的课程雷达悬浮窗、独立轻量倒计时更新、行内“加入监控”按钮与收藏批量导入 |
+| 跨页恢复协调器 | `grab-recovery-coordinator.js` | 任务检查点节流保存、租约撤销、登录页/轮次弹窗/预备页/课程页自动恢复状态机与引擎装配 |
+| 选课入口与点击验证 | `content-grab.js` | 选课登录页点击验证码控制、保护遮罩与 Popup 消息路由 |
 | 点击验证码推理 | `click-captcha-worker.js`, `assets/click-captcha-model.onnx` | 本地预处理、匹配和置信门槛 |
-| 发布打包 | `scripts/build-package.ps1` | 按白名单复制运行文件并检查 ZIP |
+| 发布打包 | `scripts/build-package.ps1`, `scripts/build-package.mjs` | 按白名单复制运行文件并检查 ZIP（支持 Windows PowerShell 与跨平台 Node.js） |
 
 ## 数据和信任边界
 

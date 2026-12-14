@@ -1,4 +1,4 @@
-param(
+﻿param(
   [switch]$Dev
 )
 
@@ -29,9 +29,12 @@ $files = @(
   'auth-login-fast.js',
   'auth-session-prewarm.js',
   'auth-prewarm-bridge.js',
-  'captcha-cnn.js',
-  'content.js',
+  'auth-form-controller.js',
+  'grab-constants.js',
+  'grab-timer.js',
+  'grab-scope-navigator.js',
   'grab-task-model.js',
+  'grab-config-store.js',
   'grab-auth-presentation.js',
   'grab-verification-engine.js',
   'grab-engine.js',
@@ -39,26 +42,25 @@ $files = @(
   'grab-network-bridge.js',
   'grab-task-session.js',
   'grab-login-shield.js',
+  'grab-dom-adapter.js',
+  'grab-radar-ui.js',
+  'grab-recovery-coordinator.js',
   'content-grab.js',
   'grab-page-ui.css',
+  'grab-radar-ui.css',
   'click-captcha-worker.js',
   'popup.html',
+  'popup.css',
   'popup.js',
-  'tesseract.min.js',
-  'tesseract.min.js.LICENSE.txt',
   'icon16.png',
   'icon48.png',
   'icon128.png',
-  'assets/captcha-template-model.json',
-  'assets/captcha-cnn-model.json',
-  'assets/captcha-cnn-model.bin',
   'assets/click-captcha-model.onnx',
   'assets/click-captcha-background.png'
 )
 
 $dirs = @(
   '_locales',
-  'langs',
   'vendor'
 )
 
@@ -77,7 +79,7 @@ foreach ($dir in $dirs) {
 }
 
 if (-not $Dev) {
-  # 开发采样面板只存在于源码/开发包；正式发布包保留运行时兼容代码，但不暴露入口。
+  # 开发采样面板只存在于源码/开发包；正式发布包不暴露开发入口。
   $popupPath = Join-Path $staging 'popup.html'
   $popupHtml = Get-Content -Raw -LiteralPath $popupPath
   $popupHtml = $popupHtml.Replace('data-build="dev"', 'data-build="release"')
@@ -101,20 +103,9 @@ if (($releasePopup -notmatch 'data-build="release"') -or ($releasePopup -notmatc
   throw 'Package verification failed: release build must hide development-only tools.'
 }
 
-if (-not (Test-Path (Join-Path $verify 'assets/captcha-template-model.json'))) {
-  throw 'Package verification failed: captcha template model is missing.'
-}
-
 if ((-not (Test-Path (Join-Path $verify 'LICENSE'))) -or
-    (-not (Test-Path (Join-Path $verify 'THIRD_PARTY_NOTICES.md'))) -or
-    (-not (Test-Path (Join-Path $verify 'tesseract.min.js.LICENSE.txt')))) {
+    (-not (Test-Path (Join-Path $verify 'THIRD_PARTY_NOTICES.md')))) {
   throw 'Package verification failed: project or third-party license notices are missing.'
-}
-
-if ((-not (Test-Path (Join-Path $verify 'captcha-cnn.js'))) -or
-    (-not (Test-Path (Join-Path $verify 'assets/captcha-cnn-model.json'))) -or
-    (-not (Test-Path (Join-Path $verify 'assets/captcha-cnn-model.bin')))) {
-  throw 'Package verification failed: captcha CNN runtime or model is missing.'
 }
 
 if (-not (Test-Path (Join-Path $verify 'auth-slider-captcha.js'))) {
@@ -127,7 +118,11 @@ if ((-not (Test-Path (Join-Path $verify 'auth-background-login.js'))) -or
   throw 'Package verification failed: auth session prewarm runtime is missing.'
 }
 
-if ((-not (Test-Path (Join-Path $verify 'grab-task-model.js'))) -or
+if ((-not (Test-Path (Join-Path $verify 'grab-constants.js'))) -or
+    (-not (Test-Path (Join-Path $verify 'grab-timer.js'))) -or
+    (-not (Test-Path (Join-Path $verify 'grab-scope-navigator.js'))) -or
+    (-not (Test-Path (Join-Path $verify 'grab-task-model.js'))) -or
+    (-not (Test-Path (Join-Path $verify 'grab-config-store.js'))) -or
     (-not (Test-Path (Join-Path $verify 'grab-auth-presentation.js'))) -or
     (-not (Test-Path (Join-Path $verify 'grab-verification-engine.js'))) -or
     (-not (Test-Path (Join-Path $verify 'grab-engine.js'))) -or
@@ -135,8 +130,13 @@ if ((-not (Test-Path (Join-Path $verify 'grab-task-model.js'))) -or
     (-not (Test-Path (Join-Path $verify 'grab-network-bridge.js'))) -or
     (-not (Test-Path (Join-Path $verify 'grab-task-session.js'))) -or
     (-not (Test-Path (Join-Path $verify 'grab-login-shield.js'))) -or
+    (-not (Test-Path (Join-Path $verify 'grab-dom-adapter.js'))) -or
+    (-not (Test-Path (Join-Path $verify 'grab-radar-ui.js'))) -or
+    (-not (Test-Path (Join-Path $verify 'grab-recovery-coordinator.js'))) -or
     (-not (Test-Path (Join-Path $verify 'content-grab.js'))) -or
-    (-not (Test-Path (Join-Path $verify 'grab-page-ui.css')))) {
+    (-not (Test-Path (Join-Path $verify 'grab-page-ui.css'))) -or
+    (-not (Test-Path (Join-Path $verify 'grab-radar-ui.css'))) -or
+    (-not (Test-Path (Join-Path $verify 'popup.css')))) {
   throw 'Package verification failed: course grab runtime is missing.'
 }
 

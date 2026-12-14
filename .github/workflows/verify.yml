@@ -28,9 +28,12 @@ jobs:
       - name: Run offline verification
         run: npm test
 
-      - name: Build and inspect release package
+      - name: Build and inspect release package (PowerShell)
         shell: powershell
         run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-package.ps1
+
+      - name: Build and inspect release package (Cross-platform Node)
+        run: npm run package:release:node
 
       - name: Upload release-package artifact
         uses: actions/upload-artifact@v4

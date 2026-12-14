@@ -28,11 +28,13 @@ npm test
 | 根目录运行文件 | Manifest、Popup、内容脚本和认证后台逻辑 |
 | `assets/` | 扩展图标、模型权重和固定预处理资源 |
 | `_locales/` | 浏览器商店和 Manifest 本地化文本 |
-| `langs/`, `vendor/` | 随扩展分发的第三方 OCR/ONNX 运行时 |
-| `scripts/` | 打包、验证、采样、评测和训练脚本 |
-| `tests/`, `tools/` | 浏览器夹具和开发工具 |
+| `vendor/` | 随扩展分发的 ONNX Runtime Web 运行时 |
+| `scripts/` | 打包（支持 PowerShell 与跨平台 Node.js）、代码质量门禁、验证与采样评测脚本 |
+| `tests/`, `tools/` | 浏览器夹具、模块化单元测试和开发工具 |
 | `data/` | 已标注回归样本和本地实验输出；规则见 `data/README.md` |
 | `docs/` | 用户、维护者、评测和历史发布文档 |
+
+> 旧版四位字符验证码的 CNN/Tesseract 运行时、语言包和模型已从当前主干清理（完整历史保留在 Git `v6.5.0` 及此前提交中用于审计）；当前认证运行时由 `auth-form-controller.js`、`auth-login-fast.js` 和 `auth-slider-captcha.js` 组成。
 
 ## 验证命令
 
@@ -46,7 +48,7 @@ npm test
 
 ## 可选 Python 分析环境
 
-浏览器扩展的常规修改不需要 Python。只有复现 OCR、点击验证码模型评测或训练时才安装：
+浏览器扩展的常规修改不需要 Python。只有点击验证码模型评测或训练时才安装：
 
 ```powershell
 python -m venv .venv

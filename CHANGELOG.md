@@ -4,6 +4,14 @@
 
 ## Unreleased
 
+## v6.5.1 - 2026-09-14
+
+- 发布包与仓库主干瘦身：移除已退出的旧版四位图形验证码 CNN/Tesseract 运行时、语言包和模型（完整历史审计记录保留在 `v6.5.0` 及更早 Git 历史中），不再进入 Manifest 或正式 ZIP。
+- 认证安全与并发加固：认证表单控制器独立为 `auth-form-controller.js`，新增服务端错误检测与短窗口提交熔断防止改密码后死循环锁号，统一有界遮罩自动释放；后台预认证升级为两段式串行状态队列消除并发竞态。
+- 选课监控架构全面模块化：拆解巨石脚本为 `grab-constants.js`、`grab-timer.js`（Web Worker 防后台标签页节流 + Web Audio 轻提示音）、`grab-scope-navigator.js`、`grab-config-store.js`（SW 单写者配置协调防并发覆盖）、`grab-dom-adapter.js`、`grab-radar-ui.js`（open Shadow DOM 隔离样式 `grab-radar-ui.css` 与轻量倒计时原地更新）与 `grab-recovery-coordinator.js`。
+- 可靠性与安全细节：修复 `VerificationEngine` 异步失败分类与判定优先级、`NetworkBridge` XHR 登录重定向检测与过期模板清理、`content-grab` 潜在 DOM XSS 与阻塞 `alert()`、以及 Popup CAS `?service=` 主机名误判。
+- Popup 与工程门禁升级：抽离 `popup.css` 并修复微字号与样式语法问题；新增“仅本次会话保存密码”、一键清除账号、提示音开关、配置 JSON 导入/导出与脱敏诊断复制；新增跨平台 Node 打包脚本 `scripts/build-package.mjs` 与静态代码质量门禁 `scripts/verify-code-quality.mjs`。
+
 ## v6.5.0 - 2026-09-01
 
 - Popup 支持以秒为单位填写自定义监控间隔，最低为 `0.1` 秒；课程雷达补充 1 秒和 2 秒快捷选项，并准确显示非预设间隔，不再把亚秒级设置四舍五入成整数秒。

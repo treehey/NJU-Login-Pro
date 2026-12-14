@@ -163,5 +163,13 @@ assert.match(
   /setIntervalValue\(state\.interval, \{ persist: false \}\)/,
   'Runtime snapshots must not rewrite the persisted polling interval.'
 );
+assert.match(html, /<link rel="stylesheet" href="popup\.css">/, 'Popup styles must be separated into popup.css.');
+assert.match(html, /id="passSessionOnly"/, 'Popup must expose the session-only password option.');
+assert.match(html, /id="clearCredentialsBtn"/, 'Popup must expose a one-click credential clearing button.');
+assert.match(html, /id="grabSoundEnabled"/, 'Popup must expose the audio notification toggle.');
+assert.match(html, /id="exportConfigBtn"/, 'Popup must expose configuration export.');
+assert.match(html, /id="importConfigBtn"/, 'Popup must expose configuration import.');
+assert.match(html, /id="copyDiagnosticsBtn"/, 'Popup must expose sanitized diagnostics export.');
+assert.match(source, /function parseTabHostname/, 'Popup must classify active tabs by hostname rather than URL substring.');
 
 console.log('Popup help and accessibility contract verified.');

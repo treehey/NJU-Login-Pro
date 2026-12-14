@@ -7,6 +7,9 @@ const CLICK_CAPTCHA_SOLVER_ENABLED_KEY = 'nju_click_captcha_solver_enabled';
 const CLICK_CAPTCHA_AUTO_CLICK_KEY = 'nju_click_captcha_auto_click';
 const AUTH_PREWARM_ENABLED_KEY = 'nju_auth_prewarm_enabled';
 const GRAB_PAGE_ENHANCEMENTS_ENABLED_KEY = 'nju_grab_page_enhancements_enabled';
+const GRAB_SOUND_ENABLED_KEY = 'nju_grab_sound_enabled';
+const PASS_SESSION_ONLY_KEY = 'nju_pass_session_only';
+const SESSION_PASS_KEY = 'nju_session_pass';
 const grabTaskModel = globalThis.NjuGrabTaskModel;
 const grabAuthPresentation = globalThis.NjuGrabAuthPresentation;
 const GRAB_TASK_CONFIG_KEY = grabTaskModel.STORAGE_KEY;
@@ -16,11 +19,13 @@ const GRAB_INTERVAL_MAX_MS = 600000;
 const storageKeys = [
   'nju_user',
   'nju_pass',
+  PASS_SESSION_ONLY_KEY,
   'nju_enabled',
   'nju_force',
   'nju_auto_click',
   AUTH_PREWARM_ENABLED_KEY,
   GRAB_PAGE_ENHANCEMENTS_ENABLED_KEY,
+  GRAB_SOUND_ENABLED_KEY,
   CLICK_CAPTCHA_SOLVER_ENABLED_KEY,
   CLICK_CAPTCHA_AUTO_CLICK_KEY,
   'nju_grab_courses',
@@ -45,8 +50,10 @@ const els = {
   loginStatusSub: document.getElementById('loginStatusSub'),
   username: document.getElementById('username'),
   password: document.getElementById('password'),
+  passSessionOnly: document.getElementById('passSessionOnly'),
   togglePassword: document.getElementById('togglePassword'),
   saveBtn: document.getElementById('saveBtn'),
+  clearCredentialsBtn: document.getElementById('clearCredentialsBtn'),
   isEnabled: document.getElementById('isEnabled'),
   authPrewarm: document.getElementById('authPrewarm'),
   authPrewarmDesc: document.getElementById('authPrewarmDesc'),
@@ -69,6 +76,11 @@ const els = {
   grabRoundBadge: document.getElementById('grabRoundBadge'),
   grabSteps: document.getElementById('grabSteps'),
   grabPageEnhancementsEnabled: document.getElementById('grabPageEnhancementsEnabled'),
+  grabSoundEnabled: document.getElementById('grabSoundEnabled'),
+  exportConfigBtn: document.getElementById('exportConfigBtn'),
+  importConfigBtn: document.getElementById('importConfigBtn'),
+  importConfigFile: document.getElementById('importConfigFile'),
+  copyDiagnosticsBtn: document.getElementById('copyDiagnosticsBtn'),
   courseNames: document.getElementById('courseNames'),
   courseTagContainer: document.getElementById('courseTagContainer'),
   courseTagsWrapper: document.getElementById('courseTagsWrapper'),
@@ -109,7 +121,8 @@ const switchKeyMap = {
   forceFill: 'nju_force'
 };
 
-let initialCredentials = { user: '', pass: '' };
+let initialCredentials = { user: '', pass: '', sessionOnly: false };
+let clearCredentialsConfirmTimer = null;
 let grabRunning = false;
 let grabConnected = false;
 let grabState = null;
@@ -121,12 +134,9 @@ let toastTimer = null;
 let syncingGrab = false;
 let syncingClickCaptchaCapture = false;
 let syncingClickCaptchaSolver = false;
-let previewRunning = false;
-let clickCaptchaAutoLoginEnabled = true;
-let currentCaptchaPage = 'other';
-let authPreviewConnected = false;
-let authPreviewReady = false;
-let captchaTestCapability = { mode: 'none', ready: false };
+  let clickCaptchaAutoLoginEnabled = true;
+  let currentCaptchaPage = 'other';
+  let captchaTestCapability = { mode: 'none', ready: false };
 let authPrewarmState = null;
 let grabTaskConfig = grabTaskModel.normalizeTaskConfig(null);
 let grabRetryRenderTimer = null;
@@ -448,19 +458,25 @@ function updateCourseCount({ persist = true } = {}) {
 }
 
 function credentialsDirty() {
-  return els.username.value !== initialCredentials.user || els.password.value !== initialCredentials.pass;
+  return els.username.value !== initialCredentials.user
+    || els.password.value !== initialCredentials.pass
+    || Boolean(els.passSessionOnly?.checked) !== Boolean(initialCredentials.sessionOnly);
 }
 
 function renderCredentialState() {
   const hasUser = Boolean(els.username.value.trim());
   const hasPass = Boolean(els.password.value);
   const configured = hasUser && hasPass;
-  const hadSavedCredentials = Boolean(initialCredentials.user.trim() && initialCredentials.pass);
+  const hadSavedCredentials = Boolean(initialCredentials.user.trim() || initialCredentials.pass);
+  const sessionOnly = Boolean(els.passSessionOnly?.checked);
   const dirty = credentialsDirty();
 
   if (configured) {
-    setBadge(els.credentialBadge, dirty ? '有未保存更改' : '已配置', dirty ? 'warning' : 'success');
-    els.accountSummary.textContent = dirty ? '账号信息有未保存更改。' : `已配置 · ${maskUsername(els.username.value)}`;
+    const modeSuffix = sessionOnly ? ' · 仅本次会话' : '';
+    setBadge(els.credentialBadge, dirty ? '有未保存更改' : (sessionOnly ? '本次会话' : '已配置'), dirty ? 'warning' : 'success');
+    els.accountSummary.textContent = dirty
+      ? '账号信息有未保存更改。'
+      : `已配置 · ${maskUsername(els.username.value)}${modeSuffix}`;
   } else {
     setBadge(els.credentialBadge, '未配置', 'warning');
     els.accountSummary.textContent = '首次使用时配置，之后可随时修改。';
@@ -470,6 +486,9 @@ function renderCredentialState() {
   els.saveBtn.textContent = configured
     ? (dirty ? '保存更改' : '已保存')
     : hadSavedCredentials ? '保存更改' : (hasUser || hasPass ? '请填写完整账号' : '请填写账号');
+  if (els.clearCredentialsBtn) {
+    els.clearCredentialsBtn.disabled = !hadSavedCredentials && !hasUser && !hasPass;
+  }
   renderLoginState();
 }
 
@@ -886,12 +905,6 @@ async function sendActiveTabMessage(message) {
   });
 }
 
-function setPreviewConnection(connected, ready = false) {
-  authPreviewConnected = connected;
-  authPreviewReady = ready;
-  renderCurrentCaptchaPanel();
-}
-
 function setCaptchaTestCapability(capability) {
   captchaTestCapability = {
     mode: capability?.mode || 'none',
@@ -910,24 +923,15 @@ function setCaptchaPreviewContent(code, meta, details = '') {
 
 function renderCurrentCaptchaPanel() {
   const mode = captchaTestCapability.mode;
-  const visible = mode === 'legacy-ocr' || mode === 'click-mark';
+  const visible = mode === 'click-mark';
   els.captchaTools.hidden = !visible;
   if (!visible) return;
-
-  if (mode === 'legacy-ocr') {
-    els.currentCaptchaTitle.textContent = '验证码测试';
-    els.currentCaptchaNote.textContent = '仅重新识别并填入当前图形验证码，不会提交登录。';
-    setBadge(els.currentCaptchaBadge, authPreviewReady ? '验证码就绪' : authPreviewConnected ? '认证页已连接' : '未连接', authPreviewReady ? 'success' : authPreviewConnected ? 'info' : 'warning');
-    els.recognizeAgainBtn.textContent = previewRunning ? '识别中...' : '重新识别';
-    els.recognizeAgainBtn.disabled = !authPreviewReady || previewRunning;
-    return;
-  }
 
   if (mode === 'click-mark') {
     const state = clickCaptchaSolverState;
     const running = Boolean(state?.running);
     const orderCount = Array.isArray(state?.order) ? state.order.length : 0;
-    els.currentCaptchaTitle.textContent = '验证码测试';
+    els.currentCaptchaTitle.textContent = '点击验证码工具';
     els.currentCaptchaNote.textContent = '仅标出点击顺序，不会自动点击或提交。';
     setBadge(els.currentCaptchaBadge, !clickCaptchaSolverConnected ? '未连接' : running ? '识别中' : '选课页已连接', !clickCaptchaSolverConnected ? 'warning' : running ? 'info' : 'success');
     setCaptchaPreviewContent(
@@ -939,41 +943,9 @@ function renderCurrentCaptchaPanel() {
   }
 }
 
-function renderOcrPreview(response) {
-  const code = response.code || '';
-  const mode = response.cnnEnabled ? 'CNN 增强开启' : 'CNN 增强关闭';
-  const elapsed = Number.isFinite(response.elapsedMs) ? ` · ${Math.round(response.elapsedMs)}ms` : '';
-
-  const candidates = (response.candidates || [])
-    .map(item => `${item.variant}=${item.code || '空'}(${Math.round(item.confidence || 0)})`)
-    .join(' | ');
-  const rerank = response.cnnFusion?.fallbacks?.length
-    ? `CNN 回退：${response.cnnFusion.fallbacks.map(item => `第${item.position + 1}位 ${item.reason}`).join('，')}`
-    : response.templateRerank
-    ? `模板：${response.templateRerank.selectedBefore || '空'}=>${response.templateRerank.selectedAfter || '空'} ${response.templateRerank.reason || ''}`
-    : '';
-  const details = [candidates, rerank].filter(Boolean).join('\n');
-  setCaptchaPreviewContent(code || '未得到四位结果', `${mode}${elapsed}`, details);
-}
-
-async function syncOcrPreviewStatus() {
-  const result = await sendActiveTabMessage({ action: 'getCaptchaPreviewStatus' });
-  if (!result.connected) {
-    setPreviewConnection(false);
-    setCaptchaTestCapability();
-    return;
-  }
-  const response = result.response || {};
-  setPreviewConnection(true, Boolean(response.ready));
-  setCaptchaTestCapability({
-    mode: response.mode === 'legacy-ocr' ? 'legacy-ocr' : 'none',
-    ready: response.ready
-  });
-}
-
 async function syncCurrentCaptchaTestCapability() {
   if (currentCaptchaPage === 'auth') {
-    await syncOcrPreviewStatus();
+    setCaptchaTestCapability();
     return;
   }
 
@@ -1103,20 +1075,108 @@ function exportClickCaptchaSamples() {
   });
 }
 
+async function readSessionPassword() {
+  try {
+    if (chrome.storage?.session?.get) {
+      const data = await chrome.storage.session.get(SESSION_PASS_KEY);
+      return String(data?.[SESSION_PASS_KEY] || '');
+    }
+    const response = await chrome.runtime.sendMessage({ action: 'getSessionCredentials' });
+    return response?.ok ? String(response.password || '') : '';
+  } catch {
+    return '';
+  }
+}
+
+async function writeSessionPassword(password) {
+  const value = String(password || '');
+  try {
+    if (chrome.storage?.session?.set) {
+      if (value) await chrome.storage.session.set({ [SESSION_PASS_KEY]: value });
+      else await chrome.storage.session.remove(SESSION_PASS_KEY);
+      return;
+    }
+    await chrome.runtime.sendMessage({ action: 'setSessionCredentials', password: value });
+  } catch {
+    // Fallback ignored when session storage is unavailable.
+  }
+}
+
 async function saveCredentials() {
-  const settings = {
-    nju_user: els.username.value,
-    nju_pass: els.password.value
-  };
+  const user = els.username.value;
+  const pass = els.password.value;
+  const sessionOnly = Boolean(els.passSessionOnly?.checked);
 
   els.saveBtn.disabled = true;
   els.saveBtn.textContent = '保存中...';
-  chrome.storage.local.set(settings, () => {
-    initialCredentials = { user: settings.nju_user, pass: settings.nju_pass };
+
+  try {
+    if (sessionOnly) {
+      await writeSessionPassword(pass);
+      await chrome.storage.local.set({
+        nju_user: user,
+        nju_pass: '',
+        [PASS_SESSION_ONLY_KEY]: true
+      });
+    } else {
+      await writeSessionPassword('');
+      await chrome.storage.local.set({
+        nju_user: user,
+        nju_pass: pass,
+        [PASS_SESSION_ONLY_KEY]: false
+      });
+    }
+    initialCredentials = { user, pass, sessionOnly };
     renderCredentialState();
     els.accountCard.open = false;
-    showToast('账号配置已保存');
-  });
+    showToast(sessionOnly ? '账号已保存（密码仅本次会话有效）' : '账号配置已保存');
+  } catch (error) {
+    renderCredentialState();
+    showToast(`保存失败：${error?.message || '请重试'}`);
+  }
+}
+
+async function clearCredentials() {
+  if (!els.clearCredentialsBtn) return;
+  if (!els.clearCredentialsBtn.dataset.confirming) {
+    els.clearCredentialsBtn.dataset.confirming = 'true';
+    els.clearCredentialsBtn.textContent = '确认清除？';
+    els.clearCredentialsBtn.classList.add('is-confirming');
+    clearCredentialsConfirmTimer = setTimeout(() => {
+      delete els.clearCredentialsBtn.dataset.confirming;
+      els.clearCredentialsBtn.textContent = '清除账号';
+      els.clearCredentialsBtn.classList.remove('is-confirming');
+    }, 3000);
+    return;
+  }
+  if (clearCredentialsConfirmTimer) {
+    clearTimeout(clearCredentialsConfirmTimer);
+    clearCredentialsConfirmTimer = null;
+  }
+  delete els.clearCredentialsBtn.dataset.confirming;
+  els.clearCredentialsBtn.classList.remove('is-confirming');
+  els.clearCredentialsBtn.disabled = true;
+  els.clearCredentialsBtn.textContent = '清除中…';
+
+  try {
+    await writeSessionPassword('');
+    await chrome.storage.local.set({
+      nju_user: '',
+      nju_pass: '',
+      [PASS_SESSION_ONLY_KEY]: false
+    });
+    els.username.value = '';
+    els.password.value = '';
+    if (els.passSessionOnly) els.passSessionOnly.checked = false;
+    initialCredentials = { user: '', pass: '', sessionOnly: false };
+    renderCredentialState();
+    showToast('已清除本地与会话账号信息');
+  } catch (error) {
+    showToast(`清除失败：${error?.message || '请重试'}`);
+  } finally {
+    els.clearCredentialsBtn.textContent = '清除账号';
+    renderCredentialState();
+  }
 }
 
 function activateTab(tabName, persist = true) {
@@ -1223,22 +1283,31 @@ function initHelpEvents() {
   });
 }
 
+function parseTabHostname(url) {
+  try {
+    return new URL(String(url || '')).hostname.toLowerCase();
+  } catch {
+    return '';
+  }
+}
+
 function syncTabToCurrentPage() {
   chrome.tabs.query({ active: true, currentWindow: true }, tabs => {
-    const url = tabs?.[0]?.url || '';
-    if (url.includes('xk.nju.edu.cn')) {
+    const hostname = parseTabHostname(tabs?.[0]?.url);
+    // 严格按 hostname 判定页面归属，避免 authserver.nju.edu.cn?service=https://xk.nju.edu.cn/... 误判。
+    if (hostname === 'xk.nju.edu.cn') {
       currentCaptchaPage = 'grab';
       activateTab('grab', false);
       renderCurrentCaptchaPanel();
       syncCurrentCaptchaTestCapability();
-      
+
       const accountCard = document.getElementById('accountCard');
       if (accountCard && els.username.value && els.password.value) {
         accountCard.open = false;
       }
       return;
     }
-    if (url.includes('authserver.nju.edu.cn')) {
+    if (hostname === 'authserver.nju.edu.cn') {
       currentCaptchaPage = 'auth';
       activateTab('login', false);
       renderCurrentCaptchaPanel();
@@ -1255,10 +1324,15 @@ function syncTabToCurrentPage() {
 }
 
 function initSettings() {
-  chrome.storage.local.get(storageKeys, data => {
+  chrome.storage.local.get(storageKeys, async data => {
+    const sessionOnly = data[PASS_SESSION_ONLY_KEY] === true;
+    const resolvedPass = sessionOnly && !data.nju_pass
+      ? await readSessionPassword()
+      : (data.nju_pass || '');
     els.username.value = data.nju_user || '';
-    els.password.value = data.nju_pass || '';
-    initialCredentials = { user: els.username.value, pass: els.password.value };
+    els.password.value = resolvedPass;
+    if (els.passSessionOnly) els.passSessionOnly.checked = sessionOnly;
+    initialCredentials = { user: els.username.value, pass: els.password.value, sessionOnly };
 
     els.isEnabled.checked = data.nju_enabled !== false && data.nju_auto_click !== false;
     els.authPrewarm.checked = data[AUTH_PREWARM_ENABLED_KEY] === true;
@@ -1268,6 +1342,7 @@ function initSettings() {
       && data[CLICK_CAPTCHA_AUTO_CLICK_KEY] !== false;
     els.clickCaptchaAutoLogin.checked = clickCaptchaAutoLoginEnabled;
     els.grabPageEnhancementsEnabled.checked = data[GRAB_PAGE_ENHANCEMENTS_ENABLED_KEY] !== false;
+    if (els.grabSoundEnabled) els.grabSoundEnabled.checked = data[GRAB_SOUND_ENABLED_KEY] !== false;
     grabTaskConfig = grabTaskModel.normalizeTaskConfig(data[GRAB_TASK_CONFIG_KEY], {
       legacyCourseText: data.nju_grab_courses,
       intervalMs: data.nju_grab_interval
@@ -1277,7 +1352,8 @@ function initSettings() {
     setIntervalValue(grabTaskConfig.intervalMs || data.nju_grab_interval || '5000', { persist: false });
 
     renderCredentialState();
-    updateCourseCount();
+    // 初始化渲染不回写 storage，避免仅打开弹窗查看状态时触发所有选课标签页无谓重绘。
+    updateCourseCount({ persist: false });
     renderLoginState();
     syncAuthPrewarmStatus();
     syncGrabStatus();
@@ -1288,7 +1364,9 @@ function initSettings() {
 function initLoginEvents() {
   els.username.addEventListener('input', renderCredentialState);
   els.password.addEventListener('input', renderCredentialState);
+  els.passSessionOnly?.addEventListener('change', renderCredentialState);
   els.saveBtn.addEventListener('click', saveCredentials);
+  els.clearCredentialsBtn?.addEventListener('click', clearCredentials);
 
   els.togglePassword.addEventListener('click', () => {
     const hidden = els.password.type === 'password';
@@ -1380,36 +1458,7 @@ function initLoginEvents() {
       return;
     }
 
-    if (captchaTestCapability.mode !== 'legacy-ocr') return;
-    if (previewRunning) return;
-
-    previewRunning = true;
-    els.recognizeAgainBtn.disabled = true;
-    els.recognizeAgainBtn.textContent = '识别中...';
-
-    const result = await sendActiveTabMessage({
-      action: 'recognizeCaptchaPreview',
-      templateRerank: true
-    });
-
-    previewRunning = false;
-    els.recognizeAgainBtn.textContent = '重新识别';
-
-    if (!result.connected) {
-      setPreviewConnection(false);
-      showToast('请切换到统一认证页后重试');
-      return;
-    }
-
-    const response = result.response || {};
-    setPreviewConnection(true, Boolean(response.ready));
-    if (!response.ok) {
-      showToast(response.error || '验证码尚未加载完成');
-      return;
-    }
-
-    renderOcrPreview(response);
-    showToast(response.code ? `识别结果：${response.code}` : '未得到四位结果');
+    return;
   });
 
 
@@ -1506,6 +1555,114 @@ function initGrabEvents() {
     chrome.storage.local.set({ [GRAB_PAGE_ENHANCEMENTS_ENABLED_KEY]: enabled }, () => {
       showToast(enabled ? '选课页增强控件已开启' : '选课页增强控件已隐藏');
     });
+  });
+
+  els.grabSoundEnabled?.addEventListener('change', event => {
+    const enabled = event.target.checked;
+    chrome.storage.local.set({ [GRAB_SOUND_ENABLED_KEY]: enabled }, () => {
+      showToast(enabled ? '提示音已开启' : '提示音已静音');
+    });
+  });
+
+  els.exportConfigBtn?.addEventListener('click', () => {
+    const config = getConfiguredTaskConfig();
+    const payload = {
+      format: 'nju-login-pro-grab-config/v1',
+      exportedAt: new Date().toISOString(),
+      extensionVersion: chrome.runtime?.getManifest?.().version || '',
+      config
+    };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = `nju-grab-config-${new Date().toISOString().slice(0, 10)}.json`;
+    anchor.style.display = 'none';
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    showToast(`已导出 ${config.targets.length} 项监控配置`);
+  });
+
+  els.importConfigBtn?.addEventListener('click', () => {
+    if (grabRunning) {
+      showToast('请先停止监控，再导入课程配置');
+      return;
+    }
+    if (els.importConfigFile) {
+      els.importConfigFile.value = '';
+      els.importConfigFile.click();
+    }
+  });
+
+  els.importConfigFile?.addEventListener('change', async event => {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    if (grabRunning) {
+      showToast('请先停止监控，再导入课程配置');
+      return;
+    }
+    try {
+      const rawText = await file.text();
+      const parsed = JSON.parse(rawText);
+      const rawConfig = parsed?.config && typeof parsed.config === 'object' ? parsed.config : parsed;
+      const normalized = grabTaskModel.normalizeTaskConfig(rawConfig);
+      if (normalized.targets.length === 0) {
+        showToast('导入文件中未发现有效的课程目标');
+        return;
+      }
+      const nextConfig = { ...normalized, updatedAt: Date.now() };
+      const keywordText = grabTaskModel.keywordTextFromTargets(nextConfig.targets);
+      await chrome.storage.local.set({
+        [GRAB_TASK_CONFIG_KEY]: nextConfig,
+        nju_grab_courses: keywordText,
+        nju_grab_interval: String(nextConfig.intervalMs)
+      });
+      grabTaskConfig = nextConfig;
+      els.courseNames.value = keywordText;
+      renderCourseTags();
+      setIntervalValue(nextConfig.intervalMs, { persist: false });
+      updateCourseCount({ persist: false });
+      showToast(`已导入 ${nextConfig.groups.length} 组、${nextConfig.targets.length} 项课程目标`);
+    } catch {
+      showToast('配置文件格式无效，导入失败');
+    }
+  });
+
+  els.copyDiagnosticsBtn?.addEventListener('click', async () => {
+    const manifestVersion = chrome.runtime?.getManifest?.().version || 'unknown';
+    const pageDiag = await sendGrabMessage({ action: 'getGrabDiagnostics' });
+    const config = getConfiguredTaskConfig();
+    // 严格脱敏：不包含学号、密码、Cookie、token 或任何具体课程/教师名称。
+    const sanitized = {
+      format: 'nju-login-pro-diagnostics/v1',
+      capturedAt: new Date().toISOString(),
+      extensionVersion: manifestVersion,
+      configuredGroupCount: config.groups.length,
+      configuredTargetCount: config.targets.length,
+      exactTargetCount: config.targets.filter(t => t.kind === grabTaskModel.TARGET_KIND.TEACHING_CLASS).length,
+      keywordTargetCount: config.targets.filter(t => t.kind === grabTaskModel.TARGET_KIND.KEYWORD).length,
+      intervalMs: config.intervalMs,
+      authPrewarmPhase: authPrewarmState?.phase || null,
+      grabConnected: Boolean(pageDiag.connected),
+      runtime: pageDiag.connected && pageDiag.response?.ok ? pageDiag.response.diagnostics : null
+    };
+    const text = JSON.stringify(sanitized, null, 2);
+    try {
+      await navigator.clipboard.writeText(text);
+      showToast('脱敏诊断信息已复制到剪贴板');
+    } catch {
+      const textarea = document.createElement('textarea');
+      textarea.value = text;
+      textarea.style.position = 'fixed';
+      textarea.style.opacity = '0';
+      document.body.appendChild(textarea);
+      textarea.select();
+      document.execCommand('copy');
+      textarea.remove();
+      showToast('脱敏诊断信息已复制到剪贴板');
+    }
   });
 
   els.intervalGrid.addEventListener('click', event => {
