@@ -7,10 +7,9 @@ const __filename = fileURLToPath(import.meta.url);
 const root = path.resolve(path.dirname(__filename), '..');
 const read = relative => readFile(path.join(root, relative), 'utf8');
 
-const [popupHtml, popupSource, authSource, grabSource] = await Promise.all([
+const [popupHtml, popupSource, grabSource] = await Promise.all([
   read('popup.html'),
   read('popup.js'),
-  read('content.js'),
   read('content-grab.js')
 ]);
 
@@ -21,8 +20,8 @@ assert.match(
 );
 assert.match(
   popupSource,
-  /mode === 'legacy-ocr' \|\| mode === 'click-mark'/,
-  'Only legacy OCR and manual click-marking contexts may expose the test panel.'
+  /mode === 'click-mark'/,
+  'Only manual click-marking contexts may expose the test panel.'
 );
 assert.match(
   popupSource,
@@ -33,11 +32,6 @@ assert.match(
   popupSource,
   /识别并标点/,
   'Course-selection manual recognition must explain that it marks points.'
-);
-assert.match(
-  authSource,
-  /mode: sliderCaptcha \? 'slider' : 'legacy-ocr'/,
-  'The unified-auth page must distinguish slider verification from legacy OCR.'
 );
 assert.match(
   grabSource,

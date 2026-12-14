@@ -122,11 +122,31 @@ for (const relativePath of requiredFiles) {
 const rootEntries = await readdir(repoRoot);
 assert(rootEntries.includes('README.md'), 'The canonical README.md filename is required');
 assert(!rootEntries.includes('readme.md'), 'Use README.md, not readme.md');
+for (const retiredPath of [
+  'content.js',
+  'captcha-cnn.js',
+  'tesseract.min.js',
+  'langs',
+  'assets/captcha-cnn-model.bin',
+  'assets/captcha-template-model.json'
+]) {
+  assert.equal(
+    await exists(path.join(repoRoot, retiredPath)),
+    false,
+    `Retired legacy four-character OCR artifact must not remain in HEAD: ${retiredPath}`
+  );
+}
 
 const manifest = await readJson('manifest.json');
 const packageJson = await readJson('package.json');
 await readJson('_locales/zh_CN/messages.json');
 await readJson('_locales/en/messages.json');
+
+assert.doesNotMatch(
+  JSON.stringify(manifest),
+  /captcha-cnn|tesseract\.min\.js|captcha-template-model|captcha-cnn-model|langs\/|content\.js/,
+  'Manifest must not load the removed four-character OCR runtime or legacy content script.'
+);
 
 assert.equal(manifest.manifest_version, 3, 'Only Manifest V3 is supported');
 assert.match(manifest.version, /^\d+\.\d+\.\d+$/, 'Manifest version must use x.y.z');
@@ -184,6 +204,11 @@ for (const relativePath of referencedRuntimeFiles) {
 }
 
 const packageScript = await readFile(path.join(repoRoot, 'scripts', 'build-package.ps1'), 'utf8');
+assert.doesNotMatch(
+  packageScript,
+  /captcha-cnn|tesseract\.min\.js|captcha-template-model|captcha-cnn-model|\blangs\b|['"]content\.js['"]/,
+  'The release package must not include the removed four-character OCR runtime or legacy content script.'
+);
 const packageEntries = new Set(Array.from(
   packageScript.matchAll(/^\s*'([^']+)'\s*,?\s*$/gm),
   match => match[1].replaceAll('\\', '/')

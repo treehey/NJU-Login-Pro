@@ -2,22 +2,6 @@
 
 NJU Login Pro 的项目源码采用 MIT License。正式扩展包还包含以下第三方运行时和数据文件，它们继续受各自许可证约束。
 
-## Tesseract.js 与 Tesseract 资源
-
-用于旧版四位图形验证码的本地 OCR 回退：
-
-- `tesseract.min.js`
-- `langs/worker.min.js`
-- `langs/tesseract-core.wasm.js`
-- `langs/eng.traineddata`
-
-Tesseract.js、Tesseract.js Core、Tesseract OCR 和官方语言数据以 Apache License 2.0 发布。项目及许可证：
-
-- <https://github.com/naptha/tesseract.js>
-- <https://github.com/naptha/tesseract.js-core>
-- <https://github.com/tesseract-ocr/tesseract>
-- <https://github.com/tesseract-ocr/tessdata>
-
 ## ONNX Runtime Web
 
 用于选课点击验证码的本地 WASM 推理：

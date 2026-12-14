@@ -11,7 +11,7 @@ const read = relative => readFile(path.join(root, relative), 'utf8');
 
 const [runtimeSource, contentSource, manifestText, buildScript] = await Promise.all([
   read('auth-slider-captcha.js'),
-  read('content.js'),
+  read('auth-form-controller.js'),
   read('manifest.json'),
   read('scripts/build-package.ps1')
 ]);
@@ -112,12 +112,13 @@ assert.ok(tracks.every(track => Number.isInteger(track.a) && Number.isInteger(tr
 const manifest = JSON.parse(manifestText);
 const authEntries = manifest.content_scripts.filter(entry => entry.matches.includes('https://authserver.nju.edu.cn/*'));
 const authFastEntry = authEntries.find(entry => entry.js.includes('auth-slider-captcha.js'));
-const authControllerEntry = authEntries.find(entry => entry.js.includes('content.js'));
+const authControllerEntry = authEntries.find(entry => entry.js.includes('auth-form-controller.js'));
 assert.ok(authFastEntry, 'The auth slider runtime must be injected on authserver pages.');
 assert.equal(authFastEntry.run_at, 'document_start', 'The slider runtime must start before the page reaches document_idle.');
 assert.ok(authControllerEntry, 'The auth login controller must be injected on authserver pages.');
-assert.equal(authControllerEntry.run_at, 'document_idle', 'The legacy controller must wait until the form is available.');
+assert.equal(authControllerEntry.run_at, 'document_idle', 'The auth form controller must wait until the form is available.');
 assert.match(buildScript, /'auth-slider-captcha\.js'/, 'The release package must include the auth slider runtime.');
+assert.match(buildScript, /'auth-form-controller\.js'/, 'The release package must include the current auth form controller.');
 assert.match(
   contentSource,
   /querySelectorAll\(['"]form#pwdFromId['"]\)/,

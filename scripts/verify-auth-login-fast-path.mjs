@@ -11,7 +11,7 @@ const [manifestText, fastSource, bridgeSource, contentSource, buildScript] = awa
   read('manifest.json'),
   read('auth-login-fast.js').catch(() => ''),
   read('auth-prewarm-bridge.js').catch(() => ''),
-  read('content.js'),
+  read('auth-form-controller.js'),
   read('scripts/build-package.ps1')
 ]);
 
@@ -38,11 +38,12 @@ assert.match(
   /consumeFastAuthLogin\(settings, passwordLoginContext\)/,
   'The document_idle controller must consume the already-started fast login result.'
 );
-assert.match(
+assert.doesNotMatch(
   contentSource,
-  /function shouldPrewarmLegacyCaptchaRuntime\(\)/,
-  'The slider page must skip unused legacy OCR/CNN warmup.'
+  /shouldPrewarmLegacyCaptchaRuntime|recognizeCaptchaCode|captcha-cnn|tesseract\.min\.js/,
+  'The current auth controller must not depend on the removed four-character OCR chain.'
 );
 assert.match(buildScript, /'auth-login-fast\.js'/, 'The release package must include the fast-login controller.');
+assert.match(buildScript, /'auth-form-controller\.js'/, 'The release package must include the current auth form controller.');
 
 console.log('Auth fast-login startup wiring verified.');
