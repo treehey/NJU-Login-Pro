@@ -10,6 +10,7 @@ const __filename = fileURLToPath(import.meta.url);
 const root = path.resolve(path.dirname(__filename), '..');
 
 const RUNTIME_JS_FILES = [
+  'auth-common.js',
   'auth-slider-captcha.js',
   'auth-background-login.js',
   'auth-login-fast.js',

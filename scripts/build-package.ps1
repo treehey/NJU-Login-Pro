@@ -24,6 +24,7 @@ $files = @(
   'LICENSE',
   'THIRD_PARTY_NOTICES.md',
   'manifest.json',
+  'auth-common.js',
   'auth-slider-captcha.js',
   'auth-background-login.js',
   'auth-login-fast.js',

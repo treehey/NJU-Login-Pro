@@ -6,10 +6,13 @@ const CLICK_CAPTCHA_SKIPPED_THREE_COUNT_KEY = 'nju_click_captcha_v1_skipped_thre
 const CLICK_CAPTCHA_SOLVER_ENABLED_KEY = 'nju_click_captcha_solver_enabled';
 const CLICK_CAPTCHA_AUTO_CLICK_KEY = 'nju_click_captcha_auto_click';
 const AUTH_PREWARM_ENABLED_KEY = 'nju_auth_prewarm_enabled';
+const AUTH_EXCLUDED_HOSTS_KEY = globalThis.NjuAuthCommon?.EXCLUDED_HOSTS_KEY || 'nju_auth_excluded_hosts';
+const UI_THEME_KEY = globalThis.NjuAuthCommon?.UI_THEME_KEY || 'nju_ui_theme';
 const GRAB_PAGE_ENHANCEMENTS_ENABLED_KEY = 'nju_grab_page_enhancements_enabled';
 const GRAB_SOUND_ENABLED_KEY = 'nju_grab_sound_enabled';
 const PASS_SESSION_ONLY_KEY = 'nju_pass_session_only';
 const SESSION_PASS_KEY = 'nju_session_pass';
+const authCommon = globalThis.NjuAuthCommon;
 const grabTaskModel = globalThis.NjuGrabTaskModel;
 const grabAuthPresentation = globalThis.NjuGrabAuthPresentation;
 const GRAB_TASK_CONFIG_KEY = grabTaskModel.STORAGE_KEY;
@@ -24,6 +27,8 @@ const storageKeys = [
   'nju_force',
   'nju_auto_click',
   AUTH_PREWARM_ENABLED_KEY,
+  AUTH_EXCLUDED_HOSTS_KEY,
+  UI_THEME_KEY,
   GRAB_PAGE_ENHANCEMENTS_ENABLED_KEY,
   GRAB_SOUND_ENABLED_KEY,
   CLICK_CAPTCHA_SOLVER_ENABLED_KEY,
@@ -35,6 +40,7 @@ const storageKeys = [
 
 const els = {
   versionBadge: document.getElementById('versionBadge'),
+  themeToggleBtn: document.getElementById('themeToggleBtn'),
   featureGuide: document.getElementById('featureGuide'),
   featureGuideBackdrop: document.getElementById('featureGuideBackdrop'),
   featureGuideBtn: document.getElementById('featureGuideBtn'),
@@ -48,6 +54,13 @@ const els = {
   loginStatusBadge: document.getElementById('loginStatusBadge'),
   loginStatusTitle: document.getElementById('loginStatusTitle'),
   loginStatusSub: document.getElementById('loginStatusSub'),
+  authLastActivity: document.getElementById('authLastActivity'),
+  testAuthSessionBtn: document.getElementById('testAuthSessionBtn'),
+  excludedHostsCard: document.getElementById('excludedHostsCard'),
+  excludedHostsSummary: document.getElementById('excludedHostsSummary'),
+  excludedHostsBadge: document.getElementById('excludedHostsBadge'),
+  authExcludedHostsInput: document.getElementById('authExcludedHostsInput'),
+  saveExcludedHostsBtn: document.getElementById('saveExcludedHostsBtn'),
   username: document.getElementById('username'),
   password: document.getElementById('password'),
   passSessionOnly: document.getElementById('passSessionOnly'),
@@ -138,8 +151,101 @@ let syncingClickCaptchaSolver = false;
   let currentCaptchaPage = 'other';
   let captchaTestCapability = { mode: 'none', ready: false };
 let authPrewarmState = null;
+let authHistory = [];
+let authExcludedHosts = [];
+let uiTheme = 'system';
+let passwordPeekTimer = null;
+let cachedGrabTab = null;
+let cachedGrabTabAt = 0;
 let grabTaskConfig = grabTaskModel.normalizeTaskConfig(null);
 let grabRetryRenderTimer = null;
+
+function isDevBuild() {
+  return document.body?.dataset?.build !== 'release';
+}
+
+function applyUiTheme(theme) {
+  const normalized = authCommon?.normalizeTheme ? authCommon.normalizeTheme(theme) : (theme === 'dark' || theme === 'light' ? theme : 'system');
+  uiTheme = normalized;
+  if (normalized === 'system') {
+    document.documentElement.removeAttribute('data-theme');
+  } else {
+    document.documentElement.setAttribute('data-theme', normalized);
+  }
+  if (els.themeToggleBtn) {
+    const meta = {
+      system: { icon: '◐', label: '主题：跟随系统（点击切换深色）' },
+      dark: { icon: '☾', label: '主题：深色（点击切换浅色）' },
+      light: { icon: '☀', label: '主题：浅色（点击跟随系统）' }
+    }[normalized];
+    els.themeToggleBtn.textContent = meta.icon;
+    els.themeToggleBtn.title = meta.label;
+    els.themeToggleBtn.setAttribute('aria-label', meta.label);
+  }
+}
+
+function renderExcludedHosts(hosts = authExcludedHosts) {
+  const normalized = authCommon?.normalizeExcludedHosts ? authCommon.normalizeExcludedHosts(hosts) : [];
+  authExcludedHosts = normalized;
+  if (els.authExcludedHostsInput && document.activeElement !== els.authExcludedHostsInput) {
+    els.authExcludedHostsInput.value = normalized.join('\n');
+  }
+  if (els.excludedHostsBadge) {
+    setBadge(els.excludedHostsBadge, `${normalized.length} 个`, normalized.length > 0 ? 'warning' : 'info');
+  }
+  if (els.excludedHostsSummary) {
+    els.excludedHostsSummary.textContent = normalized.length > 0
+      ? `已跳过 ${normalized.slice(0, 2).join('、')}${normalized.length > 2 ? ` 等 ${normalized.length} 个站点` : ''}`
+      : '默认对全部接入统一认证的站点生效。';
+  }
+}
+
+function formatAuthHistoryLine(entry) {
+  if (!entry) return '暂无近期登录活动';
+  const statusMap = {
+    success: '成功',
+    skipped: '已跳过',
+    cancelled: '已手动接管',
+    blocked: '已保护暂停',
+    fallback: '转手动验证',
+    failed: '未完成'
+  };
+  const label = entry.serviceLabel || '统一身份认证';
+  const duration = entry.durationMs > 0 ? ` · ${entry.durationMs}ms` : '';
+  const statusText = statusMap[entry.status] || entry.status;
+  const sourcePrefix = entry.source === 'prewarm' ? '后台' : '';
+  return `最近：${sourcePrefix}${label} ${statusText}${duration}`;
+}
+
+function renderAuthHistory() {
+  if (!els.authLastActivity) return;
+  const latest = Array.isArray(authHistory) && authHistory.length > 0 ? authHistory[0] : null;
+  if (latest) {
+    els.authLastActivity.textContent = formatAuthHistoryLine(latest);
+    els.authLastActivity.title = latest.reason || els.authLastActivity.textContent;
+    return;
+  }
+  if (authPrewarmState?.phase === 'ready') {
+    const ms = authPrewarmState.durationMs > 0 ? ` · ${authPrewarmState.durationMs}ms` : '';
+    els.authLastActivity.textContent = `会话已就绪${ms}`;
+    return;
+  }
+  if (authPrewarmState?.phase === 'attention' && authPrewarmState?.reason) {
+    els.authLastActivity.textContent = authPrewarmState.reason;
+    return;
+  }
+  els.authLastActivity.textContent = '等待登录活动记录';
+}
+
+async function syncAuthHistory() {
+  try {
+    const response = await chrome.runtime.sendMessage({ action: 'getAuthHistory' });
+    authHistory = response?.ok && Array.isArray(response.history) ? response.history : [];
+  } catch {
+    authHistory = [];
+  }
+  renderAuthHistory();
+}
 
 function setVersion() {
   if (els.versionBadge && chrome.runtime && chrome.runtime.getManifest) {
@@ -256,6 +362,8 @@ function renderExactTargets() {
   const targets = getExactTargets();
   els.exactTargets.hidden = targets.length === 0;
   els.exactTargetList.textContent = '';
+  if (targets.length === 0) return;
+  const fragment = document.createDocumentFragment();
   for (const target of targets) {
     const item = document.createElement('div');
     item.className = 'exact-target-item';
@@ -275,8 +383,9 @@ function renderExactTargets() {
       showToast('已移除教学班目标');
     });
     item.append(label, remove);
-    els.exactTargetList.appendChild(item);
+    fragment.appendChild(item);
   }
+  els.exactTargetList.appendChild(fragment);
 }
 
 function renderCourseGroups(configValue = getConfiguredTaskConfig()) {
@@ -295,6 +404,7 @@ function renderCourseGroups(configValue = getConfiguredTaskConfig()) {
     showToast(message);
   };
 
+  const groupFragment = document.createDocumentFragment();
   for (const group of config.groups) {
     const card = document.createElement('div');
     card.className = 'course-group-card';
@@ -443,8 +553,9 @@ function renderCourseGroups(configValue = getConfiguredTaskConfig()) {
       }
       card.appendChild(targetRow);
     }
-    els.courseGroupList.appendChild(card);
+    groupFragment.appendChild(card);
   }
+  els.courseGroupList.appendChild(groupFragment);
 }
 
 function updateCourseCount({ persist = true } = {}) {
@@ -540,16 +651,20 @@ function renderAuthPrewarmState() {
   }
 
   const phase = authPrewarmState?.phase;
+  const sessionOnlyHint = els.passSessionOnly?.checked
+    ? '（已启用会话密码：重启浏览器后需重新输入密码才生效）'
+    : '';
   const copy = {
     running: '正在后台准备无感登录。',
-    ready: '无感登录已准备好，之后打开认证页面通常更快。',
+    ready: `无感登录已准备好${authPrewarmState?.durationMs ? `（${authPrewarmState.durationMs}ms）` : ''}，之后打开认证页面通常更快。`,
     attention: authPrewarmState?.reason || '无感登录需要人工处理，本次不会重试。',
     failed: authPrewarmState?.reason || '本次无感登录未完成，不会自动重试。',
     cancelled: authPrewarmState?.reason || '无感登录已取消。',
     disabled: '默认关闭；开启后，浏览器启动时会在后台先登录一次。',
-    idle: authPrewarmState?.reason || '条件满足后会在后台准备无感登录。'
+    idle: `${authPrewarmState?.reason || '条件满足后会在后台准备无感登录。'}${sessionOnlyHint}`
   };
-  els.authPrewarmDesc.textContent = copy[phase] || '浏览器启动后会在后台准备无感登录。';
+  els.authPrewarmDesc.textContent = copy[phase] || `浏览器启动后会在后台准备无感登录。${sessionOnlyHint}`;
+  renderAuthHistory();
 }
 
 async function syncAuthPrewarmStatus() {
@@ -813,10 +928,7 @@ function setIntervalValue(value, { persist = true } = {}) {
   if (persist) persistGrabTaskConfig();
 }
 
-function appendLog(message) {
-  const empty = els.grabStatus.querySelector('.empty-log');
-  if (empty) empty.remove();
-
+function createLogLineElement(message) {
   const line = document.createElement('div');
   line.className = 'log-line';
   if (/成功|已抢到|已在选课|🎉|✅|🎊/.test(message)) {
@@ -827,16 +939,22 @@ function appendLog(message) {
     line.classList.add('error');
   }
   line.textContent = message;
-  els.grabStatus.appendChild(line);
-  els.grabStatus.scrollTop = els.grabStatus.scrollHeight;
+  return line;
+}
 
+function appendLog(message) {
+  const empty = els.grabStatus.querySelector('.empty-log');
+  if (empty) empty.remove();
+
+  els.grabStatus.appendChild(createLogLineElement(message));
   while (els.grabStatus.children.length > 30) {
     els.grabStatus.removeChild(els.grabStatus.firstChild);
   }
+  els.grabStatus.scrollTop = els.grabStatus.scrollHeight;
 }
 
 function renderLogs(logs) {
-  els.grabStatus.innerHTML = '';
+  els.grabStatus.textContent = '';
   if (!logs || logs.length === 0) {
     const empty = document.createElement('div');
     empty.className = 'empty-log';
@@ -844,31 +962,53 @@ function renderLogs(logs) {
     els.grabStatus.appendChild(empty);
     return;
   }
-  logs.forEach(appendLog);
+  const recent = logs.length > 30 ? logs.slice(-30) : logs;
+  const fragment = document.createDocumentFragment();
+  for (const message of recent) {
+    fragment.appendChild(createLogLineElement(message));
+  }
+  els.grabStatus.appendChild(fragment);
+  els.grabStatus.scrollTop = els.grabStatus.scrollHeight;
 }
 
-async function getGrabTab() {
+async function getGrabTab({ forceRefresh = false } = {}) {
+  const now = Date.now();
+  if (!forceRefresh && cachedGrabTab && now - cachedGrabTabAt < 1800) {
+    return cachedGrabTab;
+  }
   const tabs = await new Promise(resolve => {
-    chrome.tabs.query({ url: 'https://xk.nju.edu.cn/*' }, tabs => {
-      resolve(tabs || []);
+    chrome.tabs.query({ url: 'https://xk.nju.edu.cn/*' }, result => {
+      resolve(result || []);
     });
   });
-  let connectedFallback = null;
-  for (const tab of tabs) {
-    const response = await new Promise(resolve => {
-      chrome.tabs.sendMessage(tab.id, { action: 'getGrabStatus' }, result => {
-        if (chrome.runtime.lastError || !result?.state) {
-          resolve(null);
-          return;
-        }
-        resolve(result);
-      });
+  if (tabs.length === 0) {
+    cachedGrabTab = null;
+    cachedGrabTabAt = now;
+    return null;
+  }
+  // 并行探活多个选课标签页，降低多开选课页时的弹窗连接延迟。
+  const probes = await Promise.all(tabs.map(tab => new Promise(resolve => {
+    chrome.tabs.sendMessage(tab.id, { action: 'getGrabStatus' }, result => {
+      if (chrome.runtime.lastError || !result?.state) {
+        resolve({ tab, response: null });
+        return;
+      }
+      resolve({ tab, response: result });
     });
+  })));
+  let connectedFallback = null;
+  for (const { tab, response } of probes) {
     if (!response) continue;
     connectedFallback ||= tab;
-    if (response.state.running || response.state.authRecovery?.pending) return tab;
+    if (response.state.running || response.state.authRecovery?.pending) {
+      cachedGrabTab = tab;
+      cachedGrabTabAt = now;
+      return tab;
+    }
   }
-  return connectedFallback || tabs[0] || null;
+  cachedGrabTab = connectedFallback || tabs[0] || null;
+  cachedGrabTabAt = now;
+  return cachedGrabTab;
 }
 
 async function sendGrabMessage(message) {
@@ -878,6 +1018,8 @@ async function sendGrabMessage(message) {
   return new Promise(resolve => {
     chrome.tabs.sendMessage(tab.id, message, response => {
       if (chrome.runtime.lastError || !response) {
+        cachedGrabTab = null;
+        cachedGrabTabAt = 0;
         resolve({ connected: false, response: null });
         return;
       }
@@ -1199,8 +1341,10 @@ function activateTab(tabName, persist = true) {
   if (persist) chrome.storage.local.set({ nju_popup_tab: tabName });
   if (tabName === 'grab') {
     syncGrabStatus();
-    syncClickCaptchaCaptureStatus();
-    syncClickCaptchaSolverStatus();
+    if (isDevBuild()) {
+      syncClickCaptchaCaptureStatus();
+      syncClickCaptchaSolverStatus();
+    }
   }
 }
 
@@ -1325,6 +1469,8 @@ function syncTabToCurrentPage() {
 
 function initSettings() {
   chrome.storage.local.get(storageKeys, async data => {
+    applyUiTheme(data[UI_THEME_KEY]);
+    renderExcludedHosts(data[AUTH_EXCLUDED_HOSTS_KEY]);
     const sessionOnly = data[PASS_SESSION_ONLY_KEY] === true;
     const resolvedPass = sessionOnly && !data.nju_pass
       ? await readSessionPassword()
@@ -1348,20 +1494,91 @@ function initSettings() {
       intervalMs: data.nju_grab_interval
     });
     els.courseNames.value = grabTaskModel.keywordTextFromTargets(grabTaskConfig.targets);
-    renderCourseTags();
+    // 初始化渲染严禁回写 storage，避免打开弹窗即触发全选课页无谓重绘。
+    renderCourseTags({ persist: false });
     setIntervalValue(grabTaskConfig.intervalMs || data.nju_grab_interval || '5000', { persist: false });
 
     renderCredentialState();
-    // 初始化渲染不回写 storage，避免仅打开弹窗查看状态时触发所有选课标签页无谓重绘。
-    updateCourseCount({ persist: false });
     renderLoginState();
     syncAuthPrewarmStatus();
+    syncAuthHistory();
     syncGrabStatus();
     syncTabToCurrentPage();
   });
 }
 
 function initLoginEvents() {
+  els.themeToggleBtn?.addEventListener('click', () => {
+    const order = ['system', 'dark', 'light'];
+    const next = order[(order.indexOf(uiTheme) + 1) % order.length];
+    applyUiTheme(next);
+    chrome.storage.local.set({ [UI_THEME_KEY]: next });
+    const label = { system: '跟随系统', dark: '深色主题', light: '浅色主题' }[next];
+    showToast(`已切换为${label}`);
+  });
+
+  els.testAuthSessionBtn?.addEventListener('click', async () => {
+    const btn = els.testAuthSessionBtn;
+    if (btn.disabled) return;
+    if (!els.username.value.trim() || !els.password.value) {
+      showToast('请先保存学号和密码');
+      return;
+    }
+    const originalText = btn.textContent;
+    btn.disabled = true;
+    btn.textContent = '验证中…';
+    try {
+      const response = await chrome.runtime.sendMessage({ action: 'retryAuthPrewarm' });
+      if (response?.ok && response.state) {
+        authPrewarmState = response.state;
+        renderAuthPrewarmState();
+        syncAuthHistory();
+        const ms = response.state.durationMs > 0 ? `（${response.state.durationMs}ms）` : '';
+        if (response.state.phase === 'ready') {
+          showToast(`统一认证会话可用${ms}`);
+        } else {
+          showToast(response.state.reason || '会话未就绪，请检查账号或网络');
+        }
+      } else {
+        showToast(response?.error || '会话验证请求失败');
+      }
+    } catch {
+      showToast('无法连接扩展后台，请重试');
+    } finally {
+      btn.disabled = false;
+      btn.textContent = originalText;
+    }
+  });
+
+  document.querySelectorAll('[data-quick-exclude]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const host = btn.dataset.quickExclude;
+      if (!host || !els.authExcludedHostsInput) return;
+      const current = authCommon?.normalizeExcludedHosts
+        ? authCommon.normalizeExcludedHosts(els.authExcludedHostsInput.value)
+        : [];
+      const next = current.includes(host) ? current : [...current, host];
+      els.authExcludedHostsInput.value = next.join('\n');
+    });
+  });
+
+  els.saveExcludedHostsBtn?.addEventListener('click', () => {
+    const next = authCommon?.normalizeExcludedHosts
+      ? authCommon.normalizeExcludedHosts(els.authExcludedHostsInput?.value || '')
+      : [];
+    chrome.storage.local.set({ [AUTH_EXCLUDED_HOSTS_KEY]: next }, () => {
+      renderExcludedHosts(next);
+      showToast(next.length > 0 ? `已保存 ${next.length} 条跳过站点规则` : '已清空站点排除规则');
+    });
+  });
+
+  document.querySelectorAll('[data-campus-url]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const targetUrl = btn.dataset.campusUrl;
+      if (targetUrl) window.open(targetUrl, '_blank');
+    });
+  });
+
   els.username.addEventListener('input', renderCredentialState);
   els.password.addEventListener('input', renderCredentialState);
   els.passSessionOnly?.addEventListener('change', renderCredentialState);
@@ -1369,9 +1586,21 @@ function initLoginEvents() {
   els.clearCredentialsBtn?.addEventListener('click', clearCredentials);
 
   els.togglePassword.addEventListener('click', () => {
+    if (passwordPeekTimer) {
+      clearTimeout(passwordPeekTimer);
+      passwordPeekTimer = null;
+    }
     const hidden = els.password.type === 'password';
     els.password.type = hidden ? 'text' : 'password';
     els.togglePassword.textContent = hidden ? '隐藏' : '显示';
+    if (hidden) {
+      // 15 秒后自动恢复遮掩，防止离开屏幕时密码长时间暴露。
+      passwordPeekTimer = setTimeout(() => {
+        els.password.type = 'password';
+        els.togglePassword.textContent = '显示';
+        passwordPeekTimer = null;
+      }, 15000);
+    }
   });
 
   Object.keys(switchKeyMap).forEach(id => {
@@ -1471,22 +1700,23 @@ function initLoginEvents() {
   });
 }
 
-function renderCourseTags() {
+function renderCourseTags({ persist = true } = {}) {
   // Clear existing tags but keep the input element
   const inputEl = els.courseNamesInput;
-  els.courseTagsWrapper.innerHTML = '';
-  
+  els.courseTagsWrapper.textContent = '';
+
   const text = els.courseNames.value.trim();
   const names = text ? text.split('\n').map(n => n.trim()).filter(Boolean) : [];
-  
+  const fragment = document.createDocumentFragment();
+
   names.forEach(name => {
     const tag = document.createElement('span');
     tag.className = 'course-tag';
     tag.textContent = name;
-    
+
     const delBtn = document.createElement('button');
     delBtn.type = 'button';
-    delBtn.innerHTML = '&times;';
+    delBtn.textContent = '×';
     delBtn.onclick = (e) => {
       e.stopPropagation();
       // Remove this name from textarea and re-render
@@ -1496,13 +1726,14 @@ function renderCourseTags() {
       els.courseNames.dispatchEvent(new Event('input', { bubbles: true }));
       renderCourseTags();
     };
-    
+
     tag.appendChild(delBtn);
-    els.courseTagsWrapper.appendChild(tag);
+    fragment.appendChild(tag);
   });
-  
-  els.courseTagsWrapper.appendChild(inputEl);
-  updateCourseCount();
+
+  fragment.appendChild(inputEl);
+  els.courseTagsWrapper.appendChild(fragment);
+  updateCourseCount({ persist });
 }
 
 function initCourseTagsEvents() {
@@ -1645,6 +1876,14 @@ function initGrabEvents() {
       keywordTargetCount: config.targets.filter(t => t.kind === grabTaskModel.TARGET_KIND.KEYWORD).length,
       intervalMs: config.intervalMs,
       authPrewarmPhase: authPrewarmState?.phase || null,
+      authPrewarmDurationMs: authPrewarmState?.durationMs || 0,
+      authExcludedHostCount: authExcludedHosts.length,
+      recentAuthEvents: authHistory.slice(0, 4).map(item => ({
+        source: item.source,
+        status: item.status,
+        durationMs: item.durationMs,
+        needsCaptcha: item.needsCaptcha
+      })),
       grabConnected: Boolean(pageDiag.connected),
       runtime: pageDiag.connected && pageDiag.response?.ok ? pageDiag.response.diagnostics : null
     };
@@ -1710,8 +1949,7 @@ function initGrabEvents() {
       const stored = await chrome.storage.local.get([GRAB_TASK_CONFIG_KEY]);
       grabTaskConfig = grabTaskModel.normalizeTaskConfig(stored[GRAB_TASK_CONFIG_KEY]);
       els.courseNames.value = grabTaskModel.keywordTextFromTargets(grabTaskConfig.targets);
-      renderCourseTags();
-      updateCourseCount({ persist: false });
+      renderCourseTags({ persist: false });
       if (response.capacitySkippedCount > 0) {
         showToast(`已导入 ${response.addedCount} 门，${response.capacitySkippedCount} 门超过目标上限`);
       } else if (response.addedCount > 0 && response.enrichedCount > 0) {
@@ -1778,8 +2016,7 @@ function initGrabEvents() {
       });
       grabTaskConfig = nextConfig;
       els.courseNames.value = '';
-      renderCourseTags();
-      updateCourseCount({ persist: false });
+      renderCourseTags({ persist: false });
       showToast('已清空全部监控目标');
     } catch (error) {
       showToast(`清空失败：${error?.message || '保存失败，请重试'}`);
@@ -2001,15 +2238,25 @@ chrome.runtime.onMessage.addListener(msg => {
   } else if (msg.action === 'authPrewarmStatusChanged' && msg.state) {
     authPrewarmState = msg.state;
     renderAuthPrewarmState();
+  } else if (msg.action === 'authHistoryUpdated' && Array.isArray(msg.history)) {
+    authHistory = msg.history;
+    renderAuthHistory();
   }
 });
 
 chrome.storage.onChanged.addListener((changes, areaName) => {
-  if (areaName !== 'local' || !changes[GRAB_TASK_CONFIG_KEY]) return;
-  grabTaskConfig = grabTaskModel.normalizeTaskConfig(changes[GRAB_TASK_CONFIG_KEY].newValue);
-  els.courseNames.value = grabTaskModel.keywordTextFromTargets(grabTaskConfig.targets);
-  renderCourseTags();
-  updateCourseCount({ persist: false });
+  if (areaName !== 'local') return;
+  if (changes[UI_THEME_KEY]) {
+    applyUiTheme(changes[UI_THEME_KEY].newValue);
+  }
+  if (changes[AUTH_EXCLUDED_HOSTS_KEY]) {
+    renderExcludedHosts(changes[AUTH_EXCLUDED_HOSTS_KEY].newValue);
+  }
+  if (changes[GRAB_TASK_CONFIG_KEY]) {
+    grabTaskConfig = grabTaskModel.normalizeTaskConfig(changes[GRAB_TASK_CONFIG_KEY].newValue);
+    els.courseNames.value = grabTaskModel.keywordTextFromTargets(grabTaskConfig.targets);
+    renderCourseTags({ persist: false });
+  }
 });
 
 setVersion();
@@ -2018,6 +2265,7 @@ initHelpEvents();
 initSettings();
 initLoginEvents();
 initGrabEvents();
-syncClickCaptchaCaptureStatus();
-syncClickCaptchaSolverStatus();
-syncAuthPrewarmStatus();
+if (isDevBuild()) {
+  syncClickCaptchaCaptureStatus();
+  syncClickCaptchaSolverStatus();
+}

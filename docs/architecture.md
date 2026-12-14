@@ -38,16 +38,17 @@ flowchart LR
 | 区域 | 主要文件 | 职责 |
 | --- | --- | --- |
 | 扩展入口 | `manifest.json` | 权限、内容脚本、后台 Worker 和可访问资源 |
-| 用户界面 | `popup.html`, `popup.css`, `popup.js` | 配置、状态、关键词与精确教学班目标、会话密码选项、配置导入/导出与脱敏诊断入口 |
+| 用户界面 | `popup.html`, `popup.css`, `popup.js` | 配置、状态、深色模式主题、南大常用入口快捷直达、一键验证会话、按站点排除规则、会话密码、配置导入/导出与脱敏诊断入口 |
+| 认证共享规则 | `auth-common.js` | `?service=` 目标服务解析与排除规则、服务端错误/改密/二次验证分类、主动退登冷静期与脱敏登录活动摘要 |
 | 抢课共享常量 | `grab-constants.js` | 课程分类、旧别名映射、公共课限流边界与结构化延后原因单一事实源 |
 | 防节流定时器与提示音 | `grab-timer.js` | 基于 Dedicated Web Worker 的防后台标签页节流定时调度器与零依赖 Web Audio 轻提示音 |
 | 分类导航器 | `grab-scope-navigator.js` | 原生课程分类标签识别、安全事件派发、高亮与路径跳转 |
 | 抢课任务模型 | `grab-task-model.js` | 版本化配置、旧关键词迁移、目标去重、精确教学班身份和持久化白名单 |
 | 配置单写者协调器 | `grab-config-store.js` | 在 Service Worker 内串行化 Popup 与多选课标签页的课程配置修改，防止并发读-改-写覆盖 |
-| 认证快路径 | `auth-login-fast.js` | 页面早期读取配置、有界遮罩与错误熔断并启动认证检查 |
+| 认证快路径 | `auth-login-fast.js` | 页面早期读取配置并共享快照、增量脚本扫描、主动退登保护、按站点排除、多标签防踩踏等待与 `Esc`/按钮手动接管 |
 | 认证滑块 | `auth-slider-captcha.js` | 挑战解析、缺口定位、轨迹生成和验证协议 |
-| 后台预认证 | `auth-session-prewarm.js`, `auth-background-login.js` | 每浏览器会话一次的可选后台认证（两段式串行状态队列防并发竞态）、超时、取消与受控会话凭证读取 |
-| 认证表单控制器 | `auth-form-controller.js` | 复用快速认证结果、检测服务端错误与短窗口循环熔断并提交新版滑块登录表单；失败时转官方人工验证 |
+| 后台预认证与协调 | `auth-session-prewarm.js`, `auth-background-login.js` | 每浏览器会话一次的可选后台认证（含精确 HTML 错误提取与 Popup 一键手动验证）、多标签 SSO 防踩踏租约、主动退登会话同步、脱敏登录历史与零额外权限扩展图标角标 |
+| 认证表单控制器 | `auth-form-controller.js` | 复用快速认证配置与结果、检测服务端错误与短窗口循环熔断、退登/排除时提供“立即自动登录”入口并上报登录耗时摘要；失败时转官方人工验证 |
 | 抢课引擎 | `grab-engine.js` | 不可变任务配置、候选状态、结构化延后信息、提交验证、瞬时错误退避、取消代次、事件钩子和固定周期调度 |
 | 课程查询提供器 | `grab-course-provider.js` | 正常规模任务的全目标串行查询、优先级分桶轮转、网络候选归一化、公共课冷却 `nextEligibleAt` 透传、可用教学班 DOM 物化、无模板时的 DOM 回退，以及聚合诊断 |
 | 结果验证引擎 | `grab-verification-engine.js` | 通过单一 `evaluate()` interface 统一 DOM 已选证据、精确教学班异步状态、提交响应与页面反馈；输出标准结果或保持待定 |

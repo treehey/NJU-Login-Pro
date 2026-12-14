@@ -18,6 +18,7 @@
         <div class="brand-subtitle">本地智能识别 · 自动登录 · 选课监控</div>
       </div>
       <div class="header-actions">
+        <button class="header-help header-theme" id="themeToggleBtn" type="button" aria-label="切换界面主题" title="主题：跟随系统">◐</button>
         <button class="header-help" id="featureGuideBtn" type="button" aria-label="查看功能说明" aria-expanded="false" aria-controls="featureGuide">?</button>
         <span class="version-badge" id="versionBadge">v...</span>
       </div>
@@ -91,8 +92,13 @@
           <div class="status-copy" id="loginStatusSub">配置账号后，认证页与选课页都会自动登录。</div>
           <div class="feature-list" style="margin-top: 8px;">
             <div class="feature-line"><span class="feature-check">✓</span><span>滑块与点击验证码都在本地识别，未通过时可使用页面提供的人工验证。</span></div>
+            <div class="feature-line"><span class="feature-check">✓</span><span>主动退出后自动暂停重登，登录页按 Esc 可随时手动接管。</span></div>
             <div class="feature-line"><span class="feature-check">✓</span><span>验证码图片和账号只在浏览器本地处理。</span></div>
           </div>
+        </div>
+        <div class="auth-session-bar">
+          <div class="auth-activity-text" id="authLastActivity">等待登录活动记录</div>
+          <button class="tiny-btn" id="testAuthSessionBtn" type="button">验证会话</button>
         </div>
       </div>
 
@@ -213,6 +219,42 @@
               </div>
             </dl>
           </div>
+        </div>
+      </div>
+
+      <details class="card excluded-hosts-card" id="excludedHostsCard">
+        <summary>
+          <div class="account-summary">
+            <div class="section-title">按站点跳过自动登录</div>
+            <div class="section-note" id="excludedHostsSummary">默认对全部接入统一认证的站点生效。</div>
+          </div>
+          <span class="badge info" id="excludedHostsBadge">0 个</span>
+        </summary>
+        <div class="details-content">
+          <div class="field">
+            <label class="field-head" for="authExcludedHostsInput">排除的目标服务域名（逗号或换行分隔）</label>
+            <textarea id="authExcludedHostsInput" class="excluded-hosts-input" rows="2" placeholder="例如：cw.nju.edu.cn"></textarea>
+          </div>
+          <div class="quick-exclude-row">
+            <button class="tiny-btn" type="button" data-quick-exclude="cw.nju.edu.cn">+ 财务平台</button>
+            <button class="tiny-btn" type="button" data-quick-exclude="p.nju.edu.cn">+ 校园网</button>
+            <button class="tiny-btn" id="saveExcludedHostsBtn" type="button">保存规则</button>
+          </div>
+        </div>
+      </details>
+
+      <div class="card campus-links-card">
+        <div class="section-head">
+          <div class="section-title">南大常用服务直达</div>
+          <span class="section-note">凭统一认证会话一键打开</span>
+        </div>
+        <div class="campus-links-grid">
+          <button class="campus-link-btn" type="button" data-campus-url="https://ehall.nju.edu.cn/">网上办事大厅</button>
+          <button class="campus-link-btn" type="button" data-campus-url="https://xk.nju.edu.cn/">本科生选课</button>
+          <button class="campus-link-btn" type="button" data-campus-url="https://jw.nju.edu.cn/">本科教务</button>
+          <button class="campus-link-btn" type="button" data-campus-url="https://teaching.applysquare.com/">教学立方</button>
+          <button class="campus-link-btn" type="button" data-campus-url="https://mail.nju.edu.cn/">南大邮箱</button>
+          <button class="campus-link-btn" type="button" data-campus-url="https://lib.nju.edu.cn/">图书馆</button>
         </div>
       </div>
 
@@ -506,6 +548,7 @@
   </div>
 
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  <script src="auth-common.js"></script>
   <script src="grab-task-model.js"></script>
   <script src="grab-auth-presentation.js"></script>
   <script src="popup.js"></script>
