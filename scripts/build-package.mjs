@@ -56,7 +56,11 @@ export const PACKAGE_DIRS = Object.freeze([
 
 function zipDirectory(sourceDir, zipPath) {
   if (process.platform === 'win32') {
-    const script = `Compress-Archive -Path '${path.join(sourceDir, '*').replace(/'/g, "''")}' -DestinationPath '${zipPath.replace(/'/g, "''")}' -Force`;
+    // 直接使用 .NET ZipFile，规避 pwsh 7 与 Windows PowerShell 5.1 混用 PSModulePath 导致的 Archive 模块重载冲突。
+    const script = [
+      'Add-Type -AssemblyName System.IO.Compression.FileSystem',
+      `[System.IO.Compression.ZipFile]::CreateFromDirectory('${sourceDir.replace(/'/g, "''")}', '${zipPath.replace(/'/g, "''")}', [System.IO.Compression.CompressionLevel]::Optimal, $false)`
+    ].join('; ');
     execFileSync('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', script], { stdio: 'inherit' });
     return;
   }
@@ -65,7 +69,10 @@ function zipDirectory(sourceDir, zipPath) {
 
 function unzipArchive(zipPath, targetDir) {
   if (process.platform === 'win32') {
-    const script = `Expand-Archive -Path '${zipPath.replace(/'/g, "''")}' -DestinationPath '${targetDir.replace(/'/g, "''")}' -Force`;
+    const script = [
+      'Add-Type -AssemblyName System.IO.Compression.FileSystem',
+      `[System.IO.Compression.ZipFile]::ExtractToDirectory('${zipPath.replace(/'/g, "''")}', '${targetDir.replace(/'/g, "''")}')`
+    ].join('; ');
     execFileSync('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', script], { stdio: 'inherit' });
     return;
   }
