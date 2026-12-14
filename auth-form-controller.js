@@ -340,7 +340,7 @@
         return Boolean(result?.isNeed);
     }
 
-    async function submitPasswordLoginContext(context, meta = {}) {
+    async function submitPasswordLoginContext(context) {
         const sliderRuntime = window.NjuAuthSliderCaptcha;
         if (!sliderRuntime?.encryptForPage) throw new Error('滑块认证运行时未加载');
         const encrypted = await sliderRuntime.encryptForPage(context.password.value, context.passwordSalt.value);
@@ -348,13 +348,6 @@
         recordAuthSubmitAttempt(context.username.value.trim());
         // 不在表单提交前提前宣告 peerCompleted，避免服务端拒绝或同标签页退出时误触发刷新循环；
         // 真正的认证成功由登录后页面（auth-prewarm-bridge.js）上报 authLoginSucceeded。
-        reportAuthEvent({
-            status: 'success',
-            serviceInfo: meta.serviceInfo,
-            durationMs: meta.durationMs ?? 0,
-            needsCaptcha: meta.needsCaptcha,
-            reason: meta.needsCaptcha === false ? '免验证自动提交' : '验证通过自动提交'
-        });
         context.password.setAttribute('disabled', 'disabled');
         HTMLFormElement.prototype.submit.call(context.form);
     }
@@ -376,7 +369,14 @@
 
     async function submitAuthenticatedPassword(context, meta = {}) {
         try {
-            await submitPasswordLoginContext(context, meta);
+            reportAuthEvent({
+                status: 'success',
+                serviceInfo: meta.serviceInfo,
+                durationMs: meta.durationMs ?? 0,
+                needsCaptcha: meta.needsCaptcha,
+                reason: meta.needsCaptcha === false ? '免验证自动提交' : '验证通过自动提交'
+            });
+            await submitPasswordLoginContext(context);
             return true;
         } catch (error) {
             console.warn('NJU 助手：无法提交新版认证表单:', error);
@@ -667,7 +667,11 @@
         }
 
         if (!options.bypassFastPath && await consumeFastAuthLogin(settings, passwordLoginContext)) return;
-        await solveSliderAuthentication(settings, passwordLoginContext, options);
+        if (options.bypassGuards) {
+            await solveSliderAuthentication(settings, passwordLoginContext, options);
+        } else {
+            await solveSliderAuthentication(settings, passwordLoginContext);
+        }
     }
 
     global.NjuAuthFormController = Object.freeze({

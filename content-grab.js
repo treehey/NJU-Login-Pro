@@ -370,10 +370,12 @@ async function resolveStoredLoginPassword(settings) {
 }
 
 async function prepareClickCaptchaLogin(target) {
-  const rawSettings = await storageGet(['nju_user', 'nju_pass', 'nju_pass_session_only', 'nju_force']);
+  const rawSettings = await storageGet(['nju_user', 'nju_pass', 'nju_force']);
+  const sessionPref = rawSettings.nju_pass ? {} : await storageGet(['nju_pass_session_only']);
   const settings = {
     ...rawSettings,
-    nju_pass: await resolveStoredLoginPassword(rawSettings)
+    ...sessionPref,
+    nju_pass: await resolveStoredLoginPassword({ ...rawSettings, ...sessionPref })
   };
 
   const context = findClickCaptchaLoginContext(target);
