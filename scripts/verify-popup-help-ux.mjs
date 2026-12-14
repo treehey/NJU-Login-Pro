@@ -172,6 +172,8 @@ assert.match(html, /id="importConfigBtn"/, 'Popup must expose configuration impo
 assert.match(html, /id="themeToggleBtn"/, 'Popup must expose a light/dark/system theme toggle.');
 assert.match(html, /id="testAuthSessionBtn"/, 'Popup must expose one-click auth session verification.');
 assert.match(html, /id="authExcludedHostsInput"/, 'Popup must expose per-service auth exclusion settings.');
+assert.match(html, /data-campus-url="https:\/\/lms\.nju\.edu\.cn\/"/, 'Popup must expose the current 智慧南雍 LMS shortcut.');
+assert.doesNotMatch(html, /teaching\.applysquare\.com|教学立方/, 'Popup must not keep the retired 教学立方 shortcut.');
 assert.match(html, /data-campus-url="https:\/\/ehall\.nju\.edu\.cn\/"/, 'Popup must expose official NJU campus quick-launch shortcuts.');
 assert.match(html, /id="copyDiagnosticsBtn"/, 'Popup must expose sanitized diagnostics export.');
 assert.match(source, /function parseTabHostname/, 'Popup must classify active tabs by hostname rather than URL substring.');

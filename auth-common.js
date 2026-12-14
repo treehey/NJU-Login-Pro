@@ -35,17 +35,17 @@
 
     // 常用南大校内服务映射（仅用于友好显示与快捷入口，不请求或读取任何第三方内容）。
     const CAMPUS_SERVICES = Object.freeze([
+        Object.freeze({ host: 'lms.nju.edu.cn', label: '智慧南雍', url: 'https://lms.nju.edu.cn/' }),
         Object.freeze({ host: 'ehall.nju.edu.cn', label: '网上办事大厅', url: 'https://ehall.nju.edu.cn/' }),
         Object.freeze({ host: 'xk.nju.edu.cn', label: '本科生选课', url: 'https://xk.nju.edu.cn/' }),
         Object.freeze({ host: 'jw.nju.edu.cn', label: '本科教务', url: 'https://jw.nju.edu.cn/' }),
-        Object.freeze({ host: 'teaching.applysquare.com', label: '教学立方', url: 'https://teaching.applysquare.com/' }),
-        Object.freeze({ host: 'canvas.nju.edu.cn', label: 'Canvas', url: 'https://canvas.nju.edu.cn/' }),
         Object.freeze({ host: 'yjs.nju.edu.cn', label: '研究生系统', url: 'https://yjs.nju.edu.cn/' }),
-        Object.freeze({ host: 'mail.nju.edu.cn', label: '南大邮箱', url: 'https://mail.nju.edu.cn/' }),
         Object.freeze({ host: 'lib.nju.edu.cn', label: '图书馆', url: 'https://lib.nju.edu.cn/' }),
-        Object.freeze({ host: 'p.nju.edu.cn', label: '校园网认证', url: 'https://p.nju.edu.cn/' }),
-        Object.freeze({ host: 'cw.nju.edu.cn', label: '财务平台', url: 'https://cw.nju.edu.cn/' }),
         Object.freeze({ host: 'box.nju.edu.cn', label: '南大云盘', url: 'https://box.nju.edu.cn/' }),
+        Object.freeze({ host: 'mail.nju.edu.cn', label: '南大邮箱', url: 'https://mail.nju.edu.cn/' }),
+        Object.freeze({ host: 'p.nju.edu.cn', label: '校园网认证', url: 'https://p.nju.edu.cn/' }),
+        Object.freeze({ host: 'my.nju.edu.cn', label: '统一门户', url: 'https://my.nju.edu.cn/' }),
+        Object.freeze({ host: 'cw.nju.edu.cn', label: '财务平台', url: 'https://cw.nju.edu.cn/' }),
         Object.freeze({ host: 'authserver.nju.edu.cn', label: '统一身份认证', url: `${AUTH_ORIGIN}${AUTH_LOGIN_PATH}` })
     ]);
 

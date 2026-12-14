@@ -231,6 +231,10 @@ test('auth-common parses service targets, host exclusions, and HTML error classi
   assert.equal(service.host, 'xk.nju.edu.cn');
   assert.equal(service.label, '本科生选课');
 
+  const lmsService = common.describeAuthService('?service=https%3A%2F%2Flms.nju.edu.cn%2Fuser%2Findex');
+  assert.equal(lmsService.host, 'lms.nju.edu.cn');
+  assert.equal(lmsService.label, '智慧南雍');
+
   const excluded = common.isServiceExcluded('?service=https%3A%2F%2Fsub.cw.nju.edu.cn%2Fpay', ['https://cw.nju.edu.cn/login']);
   assert.equal(excluded.excluded, true);
   assert.equal(excluded.label, '财务平台');
