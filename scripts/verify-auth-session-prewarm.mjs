@@ -274,6 +274,23 @@ function createControllerHarness(settings = eligibleSettings(), options = {}) {
   assert.equal(harness.authenticateCalls, 1, 'Logout must suppress another attempt in this browser session.');
 }
 
+// 并发 start() 与 reconcileSettings() 必须由状态队列串行化，绝不触发双重 authenticate()。
+{
+  const auth = deferred();
+  const harness = createControllerHarness(eligibleSettings(), { authentication: { login: () => auth.promise } });
+  const [runA, runB, runC] = [
+    harness.controller.start('startup'),
+    harness.controller.start('concurrent-startup'),
+    harness.controller.reconcileSettings()
+  ];
+  await new Promise(resolve => setImmediate(resolve));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(harness.authenticateCalls, 1, 'Concurrent start/reconcile calls must serialize and authenticate at most once.');
+  auth.resolve({ ok: true });
+  const states = await Promise.all([runA, runB, runC]);
+  assert.equal(states[0].phase, 'ready');
+}
+
 const manifest = JSON.parse(manifestText);
 assert.equal(manifest.background?.service_worker, 'auth-session-prewarm.js');
 assert.ok(manifest.permissions.includes('alarms'), 'Timeout cleanup uses the non-sensitive alarms permission.');
