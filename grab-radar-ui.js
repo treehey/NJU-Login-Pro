@@ -3,9 +3,12 @@
 const GRAB_TASK_CONFIG_KEY = grabTaskModel.STORAGE_KEY;
 const GRAB_PAGE_ENHANCEMENTS_ENABLED_KEY = 'nju_grab_page_enhancements_enabled';
 const GRAB_SOUND_ENABLED_KEY = 'nju_grab_sound_enabled';
+const GRAB_UI_THEME_KEY = 'nju_ui_theme';
 const grabBackgroundTimer = globalThis.NjuGrabTimer?.createBackgroundSafeTimer?.() || null;
 const grabAudioNotifier = globalThis.NjuGrabTimer?.createAudioNotifier?.() || null;
 let grabSoundEnabled = true;
+let grabUiTheme = 'system';
+let lastSyncedBadgeKey = '';
 const GRAB_TARGET_BUTTON_CLASS = 'nju-grab-add-target';
 const GRAB_PAGE_STATUS_CLASS = 'nju-grab-status-panel';
 const GRAB_PANEL_WIDTH_KEY = 'njuGrabPanelWidth';
@@ -517,7 +520,18 @@ function ensureGrabRadarMountRoot() {
   }
   grabRadarShadowHost = host;
   grabRadarMountRoot = shadow;
+  applyGrabRadarTheme(grabUiTheme);
   return shadow;
+}
+
+function applyGrabRadarTheme(theme = grabUiTheme) {
+  grabUiTheme = theme === 'dark' || theme === 'light' ? theme : 'system';
+  if (!grabRadarShadowHost) return;
+  if (grabUiTheme === 'system') {
+    grabRadarShadowHost.removeAttribute?.('data-theme');
+  } else {
+    grabRadarShadowHost.setAttribute?.('data-theme', grabUiTheme);
+  }
 }
 
 function eventTargetsSelector(event, selector) {
@@ -1550,7 +1564,41 @@ function clearNativeCourseTabHighlights() {
   document.querySelectorAll('.nju-grab-native-glow').forEach(el => el.classList.remove('nju-grab-native-glow'));
 }
 
+function syncGrabActionBadge(state) {
+  if (!chrome?.runtime?.sendMessage) return;
+  const source = state && typeof state === 'object' ? state : {};
+  const remainingCount = Array.isArray(source.remainingTargets) ? source.remainingTargets.length : 0;
+  const selectedCount = Array.isArray(source.successTargets) ? source.successTargets.length : 0;
+  const badgeKey = [
+    source.phase || '',
+    source.authRecovery?.pending ? '1' : '0',
+    source.authRecovery?.stage || '',
+    source.running ? '1' : '0',
+    remainingCount,
+    selectedCount
+  ].join('|');
+  if (badgeKey === lastSyncedBadgeKey) return;
+  lastSyncedBadgeKey = badgeKey;
+  try {
+    chrome.runtime.sendMessage({
+      action: 'syncActionBadge',
+      grabState: {
+        phase: source.phase || '',
+        running: Boolean(source.running),
+        remainingCount,
+        selectedCount,
+        authRecovery: source.authRecovery
+          ? { pending: Boolean(source.authRecovery.pending), stage: source.authRecovery.stage || '' }
+          : null
+      }
+    })?.catch?.(() => {});
+  } catch {
+    // Badge sync is best-effort.
+  }
+}
+
 function updateGrabPageStatus(state) {
+  syncGrabActionBadge(state);
   try {
     renderGrabPageStatus(state);
     grabPageStatusErrorReported = false;
@@ -1965,6 +2013,21 @@ function updateGrabTargetButton(button, target) {
     : added
     ? grabPageTargetPresentation(targetState, running)
     : { label: '加入监控', detail: '将此教学班加入目标', tone: 'idle' };
+  const disabled = added && !exactConfiguredTarget;
+  const syncKey = [
+    target.targetId,
+    configuredTarget?.targetId || '',
+    exactConfiguredTarget ? '1' : '0',
+    presentation.label,
+    presentation.detail,
+    presentation.tone,
+    disabled ? '1' : '0'
+  ].join('\u001f');
+  // 脏检查：按钮状态未变化且未处于加载态时跳过全部 DOM 写入，避免触发 MutationObserver 自我循环。
+  if (button.dataset?.njuSyncKey === syncKey && !button.classList?.contains('is-loading')) {
+    return;
+  }
+  button.dataset.njuSyncKey = syncKey;
   button.dataset.targetId = target.targetId;
   if (configuredTarget) button.dataset.configuredTargetId = configuredTarget.targetId;
   else delete button.dataset.configuredTargetId;
@@ -2183,7 +2246,17 @@ function handleCourseTargetMutations(records) {
   if (!grabPageEnhancementsEnabled) return;
   const hasPageMutation = Array.from(records || []).some(record => {
     const target = record?.target?.nodeType === 1 ? record.target : record?.target?.parentElement;
-    return !target?.closest?.(`.${GRAB_PAGE_STATUS_CLASS}, #${GRAB_RADAR_HOST_ID}`);
+    if (!target) return false;
+    if (target.closest?.(`.${GRAB_PAGE_STATUS_CLASS}, #${GRAB_RADAR_HOST_ID}, .${GRAB_TARGET_BUTTON_CLASS}`)) {
+      return false;
+    }
+    const added = Array.from(record.addedNodes || []);
+    const removed = Array.from(record.removedNodes || []);
+    if (added.length > 0 && removed.length === 0
+      && added.every(node => node?.nodeType === 1 && node.classList?.contains?.(GRAB_TARGET_BUTTON_CLASS))) {
+      return false;
+    }
+    return true;
   });
   if (hasPageMutation) scheduleCourseTargetDecoration();
 }
@@ -2195,6 +2268,7 @@ async function initializeCourseTargetControls() {
       GRAB_TASK_CONFIG_KEY,
       GRAB_PAGE_ENHANCEMENTS_ENABLED_KEY,
       GRAB_SOUND_ENABLED_KEY,
+      GRAB_UI_THEME_KEY,
       'nju_grab_courses',
       'nju_grab_interval'
     ]);
@@ -2204,6 +2278,7 @@ async function initializeCourseTargetControls() {
     });
     grabPageEnhancementsEnabled = stored[GRAB_PAGE_ENHANCEMENTS_ENABLED_KEY] !== false;
     grabSoundEnabled = stored[GRAB_SOUND_ENABLED_KEY] !== false;
+    applyGrabRadarTheme(stored[GRAB_UI_THEME_KEY]);
     grabPanelHideSelected = readGrabPanelBooleanPreference(GRAB_PANEL_HIDE_SELECTED_KEY);
     configuredGrabTargetIds = new Set(config.targets.map(target => target.targetId));
     configuredGrabTargets = config.targets.slice();
@@ -2229,6 +2304,9 @@ async function initializeCourseTargetControls() {
     }
     if (changes[GRAB_SOUND_ENABLED_KEY]) {
       grabSoundEnabled = changes[GRAB_SOUND_ENABLED_KEY].newValue !== false;
+    }
+    if (changes[GRAB_UI_THEME_KEY]) {
+      applyGrabRadarTheme(changes[GRAB_UI_THEME_KEY].newValue);
     }
     if (changes[GRAB_TASK_CONFIG_KEY]) {
       const config = grabTaskModel.normalizeTaskConfig(changes[GRAB_TASK_CONFIG_KEY].newValue);

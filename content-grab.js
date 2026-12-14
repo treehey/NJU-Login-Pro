@@ -1000,6 +1000,10 @@ function suspendClickCaptchaSolverOnAuthenticatedPage() {
     grabLoginShield.clear();
     clearClickCaptchaSolverOverlay();
     if (grabPageStatusPanel) grabPageStatusPanel.classList.remove('is-solving-captcha');
+    // 进入选课系统后主动释放空闲的 ONNX WASM Worker，显著降低长驻选课页内存占用；回退登录页时按需重建。
+    if (typeof resetClickCaptchaWorker === 'function' && typeof clickCaptchaWorker !== 'undefined' && clickCaptchaWorker.worker) {
+      resetClickCaptchaWorker(createClickCaptchaAuthenticatedPageError());
+    }
     notifyClickCaptchaSolverUpdate();
   }
   return true;
@@ -1182,6 +1186,8 @@ async function pollClickCaptchaSolver() {
 function startClickCaptchaSolverMonitor() {
   if (clickCaptchaSolver.monitor) return;
   clickCaptchaSolver.monitor = setInterval(() => {
+    // 页面不可见且当前已处于已登录静默态时跳过后台空转查询，降低空闲 CPU 唤醒。
+    if (document.hidden && clickCaptchaSolver.suspendedForAuthenticatedPage) return;
     pollClickCaptchaSolver().catch(error => {
       grabLoginShield.clear();
       clickCaptchaSolver.status = `识别监控异常：${error.message}`;

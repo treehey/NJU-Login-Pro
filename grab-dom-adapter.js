@@ -165,7 +165,8 @@ function sleep(ms, signal) {
 }
 
 function elementText(element) {
-  return String(element?.innerText || element?.textContent || '').trim();
+  // 优先读取零回流 textContent，避免在高频课程表扫描时反复触发 Chromium 同步布局计算。
+  return String(element?.textContent || element?.innerText || '').trim();
 }
 
 function isVisibleGrabElement(element) {
@@ -193,31 +194,33 @@ function shortHash(value) {
   return (hash >>> 0).toString(36);
 }
 
+const TEACHING_CLASS_ID_ATTRIBUTES = Object.freeze([
+  'data-tcid',
+  'data-tc-id',
+  'data-teaching-class-id',
+  'data-teachingclassid',
+  'data-jxb-id',
+  'data-jxbid',
+  'data-class-id',
+  'data-classid'
+]);
+const TEACHING_CLASS_ID_SELECTOR = TEACHING_CLASS_ID_ATTRIBUTES.map(name => `[${name}]`).join(',');
+const TEACHING_CLASS_DATASET_PATTERN = /(?:teaching.*class.*id|jxb.*id|class.*id)/i;
+
 function extractTeachingClassId(row, choiceBtn) {
-  const attributeNames = [
-    'data-tcid',
-    'data-tc-id',
-    'data-teaching-class-id',
-    'data-teachingclassid',
-    'data-jxb-id',
-    'data-jxbid',
-    'data-class-id',
-    'data-classid'
-  ];
-  const attributeSelector = attributeNames.map(name => `[${name}]`).join(',');
   const elements = [
     choiceBtn,
     row,
-    row?.querySelector?.(attributeSelector),
-    row?.closest?.(attributeSelector)
+    row?.querySelector?.(TEACHING_CLASS_ID_SELECTOR),
+    row?.closest?.(TEACHING_CLASS_ID_SELECTOR)
   ].filter(Boolean);
   for (const element of elements) {
-    for (const name of attributeNames) {
+    for (const name of TEACHING_CLASS_ID_ATTRIBUTES) {
       const value = element.getAttribute?.(name);
       if (value) return value;
     }
     for (const [key, value] of Object.entries(element.dataset || {})) {
-      if (value && /(?:teaching.*class.*id|jxb.*id|class.*id)/i.test(key)) return value;
+      if (value && TEACHING_CLASS_DATASET_PATTERN.test(key)) return value;
     }
   }
   return '';
@@ -264,10 +267,23 @@ function currentCourseQueryScope(element) {
   }
 }
 
+let cachedStudentInfoRaw = null;
+let cachedElectiveBatchId = '';
+
 function currentElectiveBatchId() {
   try {
-    const studentInfo = JSON.parse(sessionStorage.getItem('studentInfo') || 'null');
-    return studentInfo?.electiveBatch?.code || '';
+    const raw = sessionStorage.getItem('studentInfo');
+    if (!raw) {
+      cachedStudentInfoRaw = null;
+      cachedElectiveBatchId = '';
+      return '';
+    }
+    // 仅在原始 studentInfo 变更时重新 JSON.parse，将全表扫描的解析复杂度从 O(N) 降至 O(1)。
+    if (raw === cachedStudentInfoRaw) return cachedElectiveBatchId;
+    const studentInfo = JSON.parse(raw);
+    cachedStudentInfoRaw = raw;
+    cachedElectiveBatchId = studentInfo?.electiveBatch?.code || '';
+    return cachedElectiveBatchId;
   } catch {
     return '';
   }
@@ -304,10 +320,14 @@ function rowHasSelectedMarker(row) {
 }
 
 function rowShowsSelected(row) {
-  const selectedLabels = [...row.querySelectorAll('.cv-choice, .cv-btn, button, [class*="status"], td, span')]
-    .filter(isVisibleGrabElement)
-    .map(elementText);
-  return rowHasSelectedMarker(row) || selectedLabels.some(text => text === '退选' || text === '已选');
+  // 先短路判定行级属性与类名，避免已标记行无谓遍历全部子单元格与触发样式计算。
+  if (rowHasSelectedMarker(row)) return true;
+  const nodes = row?.querySelectorAll?.('.cv-choice, .cv-btn, button, [class*="status"], td, span') || [];
+  for (const node of nodes) {
+    const text = elementText(node);
+    if ((text === '退选' || text === '已选') && isVisibleGrabElement(node)) return true;
+  }
+  return false;
 }
 
 function getCandidateStatus(row, choiceBtn) {

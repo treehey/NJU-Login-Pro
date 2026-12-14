@@ -1011,3 +1011,64 @@
   transform: scaleX(1);
 }
 
+/* 课程雷达深色模式自适应（支持跟随系统与手动主题同步） */
+:host([data-theme="dark"]) {
+  color: #f2f4f8;
+}
+:host([data-theme="dark"]) .nju-grab-status-panel,
+:host([data-theme="dark"]) .nju-grab-more-menu,
+:host([data-theme="dark"]) .nju-grab-target-menu {
+  --nju-panel-ink: #f2f4f8;
+  background: rgba(24, 27, 37, 0.86);
+  border-color: rgba(255, 255, 255, 0.12);
+  color: #f2f4f8;
+  box-shadow: 0 20px 44px rgba(0, 0, 0, 0.48), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+:host([data-theme="dark"]) .nju-grab-status-title,
+:host([data-theme="dark"]) .nju-grab-target-name {
+  color: #f2f4f8;
+}
+:host([data-theme="dark"]) .nju-grab-status-sub,
+:host([data-theme="dark"]) .nju-grab-target-detail,
+:host([data-theme="dark"]) .nju-grab-status-foot {
+  color: #a4adc0;
+}
+:host([data-theme="dark"]) .nju-grab-target-row,
+:host([data-theme="dark"]) .nju-grab-remove-confirm,
+:host([data-theme="dark"]) .nju-grab-more-item:hover,
+:host([data-theme="dark"]) .nju-grab-target-menu-item:hover {
+  background: rgba(255, 255, 255, 0.06);
+  border-color: rgba(255, 255, 255, 0.1);
+}
+
+@media (prefers-color-scheme: dark) {
+  :host(:not([data-theme="light"])) {
+    color: #f2f4f8;
+  }
+  :host(:not([data-theme="light"])) .nju-grab-status-panel,
+  :host(:not([data-theme="light"])) .nju-grab-more-menu,
+  :host(:not([data-theme="light"])) .nju-grab-target-menu {
+    --nju-panel-ink: #f2f4f8;
+    background: rgba(24, 27, 37, 0.86);
+    border-color: rgba(255, 255, 255, 0.12);
+    color: #f2f4f8;
+    box-shadow: 0 20px 44px rgba(0, 0, 0, 0.48), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  }
+  :host(:not([data-theme="light"])) .nju-grab-status-title,
+  :host(:not([data-theme="light"])) .nju-grab-target-name {
+    color: #f2f4f8;
+  }
+  :host(:not([data-theme="light"])) .nju-grab-status-sub,
+  :host(:not([data-theme="light"])) .nju-grab-target-detail,
+  :host(:not([data-theme="light"])) .nju-grab-status-foot {
+    color: #a4adc0;
+  }
+  :host(:not([data-theme="light"])) .nju-grab-target-row,
+  :host(:not([data-theme="light"])) .nju-grab-remove-confirm,
+  :host(:not([data-theme="light"])) .nju-grab-more-item:hover,
+  :host(:not([data-theme="light"])) .nju-grab-target-menu-item:hover {
+    background: rgba(255, 255, 255, 0.06);
+    border-color: rgba(255, 255, 255, 0.1);
+  }
+}
+
