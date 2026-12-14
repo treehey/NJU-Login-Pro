@@ -6,11 +6,14 @@ const { readFileSync } = require('node:fs');
 const { resolve } = require('node:path');
 const vm = require('node:vm');
 
+const commonSource = readFileSync(resolve(__dirname, '..', 'auth-common.js'), 'utf8');
 const fastSource = readFileSync(resolve(__dirname, '..', 'auth-login-fast.js'), 'utf8');
 const controllerSource = readFileSync(resolve(__dirname, '..', 'auth-form-controller.js'), 'utf8');
 
 function createDomSandbox({
   pathname = '/authserver/login',
+  search = '',
+  referrer = '',
   settings = {
     nju_enabled: true,
     nju_auto_click: true,
@@ -20,14 +23,17 @@ function createDomSandbox({
   errorText = '',
   sliderSolve = async () => ({ ok: true, match: { moveLength: 100, confidence: 0.9, margin: 0.3 } }),
   checkNeedsCaptcha = async () => ({ ok: true, status: 200, json: async () => ({ isNeed: false }) }),
-  sessionStore = new Map()
+  sessionStore = new Map(),
+  runtimeHandler = async () => ({ ok: false })
 } = {}) {
   const attrs = new Map();
   const styles = new Map();
   const appendedHead = [];
   const appendedBody = [];
   const timers = [];
+  const docListeners = new Map();
   let submitCalls = 0;
+  let storageGetCalls = 0;
 
   const docEl = {
     setAttribute(k, v) { attrs.set(k, String(v)); },
@@ -75,12 +81,18 @@ function createDomSandbox({
       dataset: {},
       style: {},
       children: [],
+      listeners: new Map(),
       setAttribute() {},
+      addEventListener(type, fn) { this.listeners.set(type, fn); },
+      remove() {
+        if (this.id) noticeNodes.delete(this.id);
+      },
       append(...nodes) { this.children.push(...nodes); },
       appendChild(node) { this.children.push(node); return node; },
       querySelector(sel) {
         if (sel === '[data-nju-captcha-status-icon]') return this.children[0];
         if (sel === '[data-nju-captcha-status-text]') return this.children[1];
+        if (sel === '[data-nju-captcha-status-action]') return this.children[2] || null;
         return null;
       }
     };
@@ -88,6 +100,7 @@ function createDomSandbox({
   };
 
   const documentRef = {
+    referrer,
     documentElement: docEl,
     head: { appendChild(node) { appendedHead.push(node); if (node.id) noticeNodes.set(node.id, node); return node; } },
     body: { appendChild(node) { appendedBody.push(node); if (node.id) noticeNodes.set(node.id, node); return node; } },
@@ -102,7 +115,18 @@ function createDomSandbox({
       return [];
     },
     createElement: createEl,
-    addEventListener() {}
+    addEventListener(type, fn) {
+      if (!docListeners.has(type)) docListeners.set(type, new Set());
+      docListeners.get(type).add(fn);
+    },
+    removeEventListener(type, fn) {
+      docListeners.get(type)?.delete(fn);
+    },
+    dispatchKeydown(key) {
+      for (const fn of docListeners.get('keydown') || []) {
+        fn({ key, preventDefault() {} });
+      }
+    }
   };
 
   const sessionStorageRef = {
@@ -117,6 +141,7 @@ function createDomSandbox({
   function FakeHTMLTextAreaElement() {}
   class FakeEvent { constructor(type) { this.type = type; } }
 
+  const href = `https://authserver.nju.edu.cn${pathname}${search}`;
   const sandbox = {
     console: { log() {}, warn() {}, error() {} },
     Date,
@@ -126,9 +151,12 @@ function createDomSandbox({
     Boolean,
     Object,
     Array,
+    Set,
+    Map,
     Promise,
     JSON,
     URL,
+    URLSearchParams,
     performance: { now: () => 100 },
     setTimeout(fn, ms) {
       const id = timers.length + 1;
@@ -147,17 +175,20 @@ function createDomSandbox({
     HTMLTextAreaElement: FakeHTMLTextAreaElement,
     getComputedStyle: () => ({ display: 'block', visibility: 'visible' }),
     document: documentRef,
-    location: { origin: 'https://authserver.nju.edu.cn', pathname },
+    location: { origin: 'https://authserver.nju.edu.cn', pathname, search, href, reload() {} },
     sessionStorage: sessionStorageRef,
     fetch: checkNeedsCaptcha,
     chrome: {
       storage: {
         local: {
-          get: async () => ({ ...settings })
+          get: async () => {
+            storageGetCalls += 1;
+            return { ...settings };
+          }
         }
       },
       runtime: {
-        sendMessage: async () => ({ ok: false })
+        sendMessage: runtimeHandler
       }
     },
     NjuAuthSliderCaptcha: {
@@ -171,11 +202,16 @@ function createDomSandbox({
 
   return {
     sandbox,
+    documentRef,
     attrs,
     styles,
     timers,
     sessionStore,
     get submitCalls() { return submitCalls; },
+    get storageGetCalls() { return storageGetCalls; },
+    runCommon() {
+      vm.runInContext(commonSource, sandbox, { filename: 'auth-common.js' });
+    },
     runFast() {
       vm.runInContext(fastSource, sandbox, { filename: 'auth-login-fast.js' });
     },
@@ -185,11 +221,36 @@ function createDomSandbox({
   };
 }
 
+test('auth-common parses service targets, host exclusions, and HTML error classifications', () => {
+  const harness = createDomSandbox();
+  harness.runCommon();
+  const common = harness.sandbox.NjuAuthCommon;
+
+  const service = common.describeAuthService('https://authserver.nju.edu.cn/authserver/login?service=https%3A%2F%2Fxk.nju.edu.cn%2Fxsxkapp%2Fsys%2Fxsxkapp%2F*default%2Findex.do');
+  assert.equal(service.host, 'xk.nju.edu.cn');
+  assert.equal(service.label, '本科生选课');
+
+  const excluded = common.isServiceExcluded('?service=https%3A%2F%2Fsub.cw.nju.edu.cn%2Fpay', ['https://cw.nju.edu.cn/login']);
+  assert.equal(excluded.excluded, true);
+  assert.equal(excluded.label, '财务平台');
+
+  const credsErr = common.classifyAuthHtmlResponse('<div id="showErrorTip">您提供的用户名或者密码有误</div>');
+  assert.equal(credsErr.code, 'INVALID_CREDENTIALS');
+  assert.equal(credsErr.needsCredentialUpdate, true);
+
+  const mfaErr = common.classifyAuthHtmlResponse('<div class="auth_error">需要短信验证完成二次验证</div>');
+  assert.equal(mfaErr.code, 'MFA_REQUIRED');
+
+  const pwdChangeErr = common.classifyAuthHtmlResponse('<p>您的密码属于弱密码，请先修改密码</p>');
+  assert.equal(pwdChangeErr.code, 'PASSWORD_CHANGE_REQUIRED');
+});
+
 test('auth-login-fast unlocks the form shield when slider runtime throws', async () => {
   const harness = createDomSandbox({
     checkNeedsCaptcha: async () => ({ ok: true, status: 200, json: async () => ({ isNeed: true }) }),
     sliderSolve: async () => { throw new Error('network boom'); }
   });
+  harness.runCommon();
   harness.runFast();
   const outcome = await harness.sandbox.NjuAuthLoginFastPath.getResult();
   assert.equal(outcome.kind, 'error');
@@ -200,6 +261,7 @@ test('auth-login-fast escapes CSS message safely and applies a bounded lease', a
   const harness = createDomSandbox({
     checkNeedsCaptcha: async () => ({ ok: true, status: 200, json: async () => ({ isNeed: false }) })
   });
+  harness.runCommon();
   harness.runFast();
   await harness.sandbox.NjuAuthLoginFastPath.getResult();
   const rawMsg = harness.styles.get('--nju-ai-msg');
@@ -211,6 +273,7 @@ test('auth-form-controller halts submission when authserver reports an error mes
   const harness = createDomSandbox({
     errorText: '您提供的用户名或者密码有误'
   });
+  harness.runCommon();
   harness.runFast();
   harness.runController();
   await harness.sandbox.NjuAuthLoginFastPath.getResult();
@@ -227,10 +290,75 @@ test('auth-form-controller trips loop breaker after repeated rapid submits for t
     lastAt: Date.now()
   }));
   const harness = createDomSandbox({ sessionStore });
+  harness.runCommon();
   harness.runFast();
   harness.runController();
   const outcome = await harness.sandbox.NjuAuthLoginFastPath.getResult();
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(outcome.kind, 'auth-blocked');
   assert.equal(harness.submitCalls, 0, 'must trip circuit breaker after repeated rapid attempts');
+});
+
+test('explicit logout cooldown prevents immediate automatic re-login', async () => {
+  const harness = createDomSandbox({
+    referrer: 'https://authserver.nju.edu.cn/authserver/logout'
+  });
+  harness.runCommon();
+  harness.runFast();
+  harness.runController();
+  const outcome = await harness.sandbox.NjuAuthLoginFastPath.getResult();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(outcome.kind, 'logout-paused');
+  assert.equal(harness.submitCalls, 0, 'must not auto re-login right after explicit logout');
+});
+
+test('excluded target service skips automatic login cleanly', async () => {
+  const harness = createDomSandbox({
+    search: '?service=https%3A%2F%2Fcw.nju.edu.cn%2Ffinance',
+    settings: {
+      nju_enabled: true,
+      nju_auto_click: true,
+      nju_user: '201250001',
+      nju_pass: 'secret-pass',
+      nju_auth_excluded_hosts: ['cw.nju.edu.cn']
+    }
+  });
+  harness.runCommon();
+  harness.runFast();
+  harness.runController();
+  const outcome = await harness.sandbox.NjuAuthLoginFastPath.getResult();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(outcome.kind, 'service-excluded');
+  assert.equal(harness.submitCalls, 0, 'excluded service must not auto-submit');
+});
+
+test('pressing Escape during fast login unlocks the form and cancels submission', async () => {
+  let resolveCaptchaCheck;
+  const harness = createDomSandbox({
+    checkNeedsCaptcha: () => new Promise(resolve => { resolveCaptchaCheck = resolve; })
+  });
+  harness.runCommon();
+  harness.runFast();
+  harness.runController();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(harness.attrs.get('data-nju-ai-status'), 'loading');
+  harness.documentRef.dispatchKeydown('Escape');
+  assert.equal(harness.attrs.has('data-nju-ai-status'), false, 'Escape must immediately unlock form shield');
+  resolveCaptchaCheck({ ok: true, status: 200, json: async () => ({ isNeed: false }) });
+  const outcome = await harness.sandbox.NjuAuthLoginFastPath.getResult();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(outcome.kind, 'user-cancelled');
+  assert.equal(harness.submitCalls, 0, 'cancelled login must not submit');
+});
+
+test('auth-form-controller reuses fast-path settings without redundant storage reads', async () => {
+  const harness = createDomSandbox();
+  harness.runCommon();
+  harness.runFast();
+  await harness.sandbox.NjuAuthLoginFastPath.getResult();
+  assert.equal(harness.storageGetCalls, 1);
+  harness.runController();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(harness.storageGetCalls, 1, 'document_idle controller should reuse fast-path prepared settings');
+  assert.equal(harness.submitCalls, 1);
 });

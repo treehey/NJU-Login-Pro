@@ -28,7 +28,7 @@
   "content_scripts": [
     {
       "matches": ["https://authserver.nju.edu.cn/*"],
-      "js": ["auth-slider-captcha.js", "auth-login-fast.js", "auth-prewarm-bridge.js"],
+      "js": ["auth-common.js", "auth-slider-captcha.js", "auth-login-fast.js", "auth-prewarm-bridge.js"],
       "run_at": "document_start"
     },
     {

@@ -23,7 +23,7 @@ assert.ok(fastEntry, 'Authserver must have a dedicated fast-login content-script
 assert.equal(fastEntry.run_at, 'document_start', 'Fast login must start before document_idle.');
 assert.deepEqual(
   fastEntry.js,
-  ['auth-slider-captcha.js', 'auth-login-fast.js', 'auth-prewarm-bridge.js'],
+  ['auth-common.js', 'auth-slider-captcha.js', 'auth-login-fast.js', 'auth-prewarm-bridge.js'],
   'The fast entry must only load the slider runtime and lightweight auth helpers.'
 );
 assert.match(fastSource, /function checkAuthserverNeedsCaptcha\(username\)/);
@@ -43,6 +43,7 @@ assert.doesNotMatch(
   /shouldPrewarmLegacyCaptchaRuntime|recognizeCaptchaCode|captcha-cnn|tesseract\.min\.js/,
   'The current auth controller must not depend on the removed four-character OCR chain.'
 );
+assert.match(buildScript, /'auth-common\.js'/, 'The release package must include shared auth rules.');
 assert.match(buildScript, /'auth-login-fast\.js'/, 'The release package must include the fast-login controller.');
 assert.match(buildScript, /'auth-form-controller\.js'/, 'The release package must include the current auth form controller.');
 
