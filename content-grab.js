@@ -1628,22 +1628,38 @@ function renderXkLogoutNotice() {
   const notice = document.createElement('div');
   notice.id = 'nju-xk-logout-notice';
   notice.setAttribute('role', 'status');
-  notice.style.cssText = 'position:fixed;top:16px;right:24px;z-index:2147483647;display:flex;align-items:center;gap:10px;padding:10px 14px;border-radius:999px;border:1px solid rgba(15,23,42,0.12);background:rgba(250,251,253,0.94);color:#1d1d1f;font:600 13px/1.3 -apple-system,BlinkMacSystemFont,sans-serif;box-shadow:0 10px 28px rgba(0,0,0,0.12)';
+  notice.style.cssText = 'box-sizing:border-box;position:fixed;top:16px;right:24px;z-index:2147483647;display:flex;align-items:center;gap:10px;padding:10px 14px;border-radius:999px;border:1px solid rgba(15,23,42,0.12);background:rgba(250,251,253,0.94);color:#1d1d1f;font:600 13px/1.3 -apple-system,BlinkMacSystemFont,sans-serif;box-shadow:0 10px 28px rgba(0,0,0,0.12)';
   const text = document.createElement('span');
   text.textContent = '已退出选课系统，本次暂停自动登录';
   const btn = document.createElement('button');
   btn.type = 'button';
   btn.textContent = '立即自动登录';
-  btn.style.cssText = 'padding:5px 11px;border:0;border-radius:999px;background:#634798;color:#fff;font:600 12px/1.2 -apple-system,BlinkMacSystemFont,sans-serif;cursor:pointer';
+  btn.style.cssText = 'box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;flex:0 0 auto;margin:0;padding:5px 11px;border:0;border-radius:999px;background:#634798;color:#fff;font:600 12px/1.2 -apple-system,BlinkMacSystemFont,sans-serif;white-space:nowrap;cursor:pointer';
   btn.addEventListener('click', () => {
     clearXkLogoutPause();
     void runClickCaptchaSolver({ allowAutoClick: true, force: true });
   });
   const close = document.createElement('button');
   close.type = 'button';
-  close.textContent = '×';
   close.setAttribute('aria-label', '关闭提示');
-  close.style.cssText = 'width:22px;height:22px;padding:0;border:0;border-radius:50%;background:rgba(15,23,42,0.08);color:#4b5563;font:700 14px/22px system-ui;cursor:pointer';
+  close.style.cssText = 'box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;flex:0 0 auto;width:24px;height:24px;margin:0;padding:0;border:0;border-radius:50%;background:rgba(15,23,42,0.08);color:#4b5563;line-height:0;cursor:pointer';
+  if (typeof document.createElementNS === 'function') {
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('viewBox', '0 0 12 12');
+    svg.setAttribute('width', '10');
+    svg.setAttribute('height', '10');
+    svg.setAttribute('aria-hidden', 'true');
+    svg.style.cssText = 'display:block;pointer-events:none';
+    const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    path.setAttribute('d', 'M2.25 2.25L9.75 9.75M9.75 2.25L2.25 9.75');
+    path.setAttribute('stroke', 'currentColor');
+    path.setAttribute('stroke-width', '1.75');
+    path.setAttribute('stroke-linecap', 'round');
+    svg.appendChild(path);
+    close.appendChild(svg);
+  } else {
+    close.textContent = '×';
+  }
   close.addEventListener('click', () => notice.remove());
   notice.append(text, btn, close);
   document.body.appendChild(notice);

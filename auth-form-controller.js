@@ -75,14 +75,15 @@
             'top:16px',
             'right:24px',
             'z-index:2147483647',
+            'box-sizing:border-box',
             'display:none',
             'align-items:center',
             'gap:10px',
-            'max-width:min(380px,calc(100vw - 48px))',
+            'max-width:min(460px,calc(100vw - 48px))',
             'padding:10px 14px',
             'border:1px solid rgba(15,23,42,0.12)',
             'border-radius:999px',
-            'background:rgba(250,251,253,0.92)',
+            'background:rgba(250,251,253,0.94)',
             '-webkit-backdrop-filter:blur(20px) saturate(180%)',
             'backdrop-filter:blur(20px) saturate(180%)',
             'color:#1d1d1f',
@@ -95,7 +96,7 @@
 
         const indicator = document.createElement('span');
         indicator.dataset.njuCaptchaStatusIcon = 'true';
-        indicator.style.cssText = 'flex:0 0 auto;width:16px;height:16px;border:2px solid rgba(0,122,255,0.2);border-top-color:#007aff;border-radius:50%;animation:njuCaptchaStatusSpin .75s linear infinite';
+        indicator.style.cssText = 'box-sizing:border-box;flex:0 0 auto;width:16px;height:16px;border:2px solid rgba(0,122,255,0.2);border-top-color:#007aff;border-radius:50%;animation:njuCaptchaStatusSpin .75s linear infinite';
 
         const text = document.createElement('span');
         text.dataset.njuCaptchaStatusText = 'true';
@@ -103,14 +104,30 @@
         const actionBtn = document.createElement('button');
         actionBtn.type = 'button';
         actionBtn.dataset.njuCaptchaStatusAction = 'true';
-        actionBtn.style.cssText = 'display:none;flex:0 0 auto;padding:5px 11px;border:0;border-radius:999px;background:#634798;color:#fff;font:600 12px/1.2 -apple-system,BlinkMacSystemFont,sans-serif;cursor:pointer';
+        actionBtn.style.cssText = 'box-sizing:border-box;display:none;align-items:center;justify-content:center;flex:0 0 auto;margin:0;padding:5px 11px;border:0;border-radius:999px;background:#634798;color:#fff;font:600 12px/1.2 -apple-system,BlinkMacSystemFont,sans-serif;white-space:nowrap;cursor:pointer';
 
         const closeBtn = document.createElement('button');
         closeBtn.type = 'button';
         closeBtn.dataset.njuCaptchaStatusClose = 'true';
-        closeBtn.textContent = '×';
         closeBtn.setAttribute('aria-label', '关闭提示');
-        closeBtn.style.cssText = 'display:none;flex:0 0 auto;width:22px;height:22px;padding:0;border:0;border-radius:50%;background:rgba(15,23,42,0.08);color:#4b5563;font:700 14px/22px system-ui;cursor:pointer';
+        closeBtn.style.cssText = 'box-sizing:border-box;display:none;align-items:center;justify-content:center;flex:0 0 auto;width:24px;height:24px;margin:0;padding:0;border:0;border-radius:50%;background:rgba(15,23,42,0.08);color:#4b5563;line-height:0;cursor:pointer';
+        if (typeof document.createElementNS === 'function') {
+            const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+            svg.setAttribute('viewBox', '0 0 12 12');
+            svg.setAttribute('width', '10');
+            svg.setAttribute('height', '10');
+            svg.setAttribute('aria-hidden', 'true');
+            svg.style.cssText = 'display:block;pointer-events:none';
+            const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+            path.setAttribute('d', 'M2.25 2.25L9.75 9.75M9.75 2.25L2.25 9.75');
+            path.setAttribute('stroke', 'currentColor');
+            path.setAttribute('stroke-width', '1.75');
+            path.setAttribute('stroke-linecap', 'round');
+            svg.appendChild(path);
+            closeBtn.appendChild(svg);
+        } else {
+            closeBtn.textContent = '×';
+        }
         closeBtn.onclick = event => {
             event?.preventDefault?.();
             hideCaptchaStatus();
