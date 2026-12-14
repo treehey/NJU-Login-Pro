@@ -124,3 +124,43 @@ test('accepts an exact DOM selected observation as success evidence', () => {
     message: '页面已显示该教学班为已选'
   });
 });
+
+test('does not fan out to other candidates when studentstatus.do reports rule limits', () => {
+  const candidate = { teachingClassId: 'class-2' };
+  for (const [message, expectedOutcome] of [
+    ['学分超出上限', 'CREDIT_LIMIT'],
+    ['课程门数超过上限', 'COURSE_LIMIT'],
+    ['不满足先修条件', 'PREREQUISITE_FAILED'],
+    ['该课程已经选择', 'DUPLICATE'],
+    ['当前时间不在选课开放时间范围内', 'REJECTED']
+  ]) {
+    const result = verifier.evaluate({
+      candidate,
+      networkEvents: [{
+        path: '/elective/studentstatus.do',
+        status: 200,
+        code: '-1',
+        teachingClassId: 'class-2',
+        message
+      }]
+    });
+    assert.equal(result.outcome, expectedOutcome);
+    assert.equal(result.retryOtherCandidate, false, `rule limit must not fan out: ${message}`);
+  }
+});
+
+test('prioritizes conflict/rule limits over FULL and exact network success over stale page feedback', () => {
+  assert.equal(verifier.evaluate({ feedbackText: '名额已满且时间冲突' }).outcome, 'CONFLICT');
+  const exactSuccess = verifier.evaluate({
+    candidate: { teachingClassId: 'class-2' },
+    feedbackText: '服务器异常，请稍后再试',
+    networkEvents: [{
+      path: '/elective/studentstatus.do',
+      status: 200,
+      code: '1',
+      teachingClassId: 'class-2',
+      message: '处理成功'
+    }]
+  });
+  assert.equal(exactSuccess.outcome, 'SUCCESS');
+});

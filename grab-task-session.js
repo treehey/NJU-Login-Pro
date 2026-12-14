@@ -84,6 +84,7 @@
     if (!source || !VALID_SCAN_MODES.has(source.mode)) return null;
     const scopeDeferredTargetCount = Math.floor(nonNegativeNumber(source.scopeDeferredTargetCount));
     const publicDeferredTargetCount = Math.floor(nonNegativeNumber(source.publicDeferredTargetCount));
+    const nextEligibleAt = nonNegativeNumber(source.nextEligibleAt);
     const shadowSource = source.shadowComparison && typeof source.shadowComparison === 'object'
       ? source.shadowComparison
       : null;
@@ -106,6 +107,7 @@
       deferredTargetCount: Math.floor(nonNegativeNumber(source.deferredTargetCount)),
       ...(scopeDeferredTargetCount > 0 ? { scopeDeferredTargetCount } : {}),
       ...(publicDeferredTargetCount > 0 ? { publicDeferredTargetCount } : {}),
+      ...(nextEligibleAt > 0 ? { nextEligibleAt } : {}),
       materializedQueryCount: Math.floor(nonNegativeNumber(source.materializedQueryCount)),
       candidateCount: Math.floor(nonNegativeNumber(source.candidateCount)),
       fallbackReason: VALID_SCAN_FALLBACK_REASONS.has(source.fallbackReason)
@@ -125,11 +127,15 @@
           .filter(Boolean))]
           .slice(0, 50)
       : [];
+    const deferredReason = boundedText(source.deferredReason, 60);
+    const requiredScope = boundedText(source.requiredScope, 40);
     return {
       targetId: target.targetId,
       phase: VALID_TARGET_PHASES.has(source.phase) ? source.phase : 'WATCHING',
       lastOutcome: source.lastOutcome ? boundedText(source.lastOutcome, 80) : null,
       lastMessage: boundedText(source.lastMessage, 500),
+      ...(deferredReason ? { deferredReason } : {}),
+      ...(requiredScope ? { requiredScope } : {}),
       candidateId: source.candidateId ? boundedText(source.candidateId, 300) : null,
       conflictingCandidateIds,
       attempts: Math.floor(nonNegativeNumber(source.attempts)),
