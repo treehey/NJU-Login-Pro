@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "NJU 自动登录助手",
   "description": "南大统一身份认证滑块与选课点击验证码本地自动登录助手，无需大模型 API。",
-  "version": "6.5.0",
+  "version": "6.5.1",
   "default_locale": "zh_CN",
   "icons": {
     "16": "icon16.png",
@@ -33,7 +33,7 @@
     },
     {
       "matches": ["https://authserver.nju.edu.cn/*"],
-      "js": ["captcha-cnn.js", "tesseract.min.js", "content.js"],
+      "js": ["auth-form-controller.js"],
       "run_at": "document_idle"
     },
     {
@@ -45,25 +45,29 @@
     {
       "matches": ["https://xk.nju.edu.cn/*"],
       "css": ["grab-page-ui.css"],
-      "js": ["grab-task-model.js", "grab-auth-presentation.js", "grab-verification-engine.js", "grab-engine.js", "grab-course-provider.js", "grab-login-shield.js", "content-grab.js"],
+      "js": [
+        "grab-constants.js",
+        "grab-timer.js",
+        "grab-scope-navigator.js",
+        "grab-task-model.js",
+        "grab-config-store.js",
+        "grab-auth-presentation.js",
+        "grab-verification-engine.js",
+        "grab-engine.js",
+        "grab-course-provider.js",
+        "grab-login-shield.js",
+        "grab-dom-adapter.js",
+        "grab-radar-ui.js",
+        "grab-recovery-coordinator.js",
+        "content-grab.js"
+      ],
       "run_at": "document_idle"
     }
   ],
   "web_accessible_resources": [
     {
       "resources": [
-        "langs/eng.traineddata",
-        "langs/worker.min.js",
-        "langs/tesseract-core.wasm.js",
-        "assets/captcha-template-model.json",
-        "assets/captcha-cnn-model.json",
-        "assets/captcha-cnn-model.bin",
-        "icon48.png"
-      ],
-      "matches": ["<all_urls>"]
-    },
-    {
-      "resources": [
+        "grab-radar-ui.css",
         "click-captcha-worker.js",
         "assets/click-captcha-model.onnx",
         "assets/click-captcha-background.png",

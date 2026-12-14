@@ -144,15 +144,17 @@ test('ignores an older revision from the same task', async () => {
 
 test('production wiring loads the session store and restores through GrabEngine', () => {
   const authWorker = readFileSync(resolve(__dirname, '..', 'auth-session-prewarm.js'), 'utf8');
+  const recoveryCoordinator = readFileSync(resolve(__dirname, '..', 'grab-recovery-coordinator.js'), 'utf8');
   const contentScript = readFileSync(resolve(__dirname, '..', 'content-grab.js'), 'utf8');
   const buildScript = readFileSync(resolve(__dirname, '..', 'scripts', 'build-package.ps1'), 'utf8');
 
   assert.match(authWorker, /importScripts\([^)]*'grab-task-model\.js'[^)]*'grab-task-session\.js'[^)]*\)/);
   assert.match(buildScript, /'grab-task-model\.js'/);
   assert.match(buildScript, /'grab-task-session\.js'/);
-  assert.match(contentScript, /grabTaskRuntimeSave/);
-  assert.match(contentScript, /grabTaskRuntimeGet/);
-  assert.match(contentScript, /grabEngine\.restore/);
+  assert.match(buildScript, /'grab-recovery-coordinator\.js'/);
+  assert.match(recoveryCoordinator, /grabTaskRuntimeSave/);
+  assert.match(recoveryCoordinator, /grabTaskRuntimeGet/);
+  assert.match(recoveryCoordinator, /grabEngine\.restore/);
   assert.match(contentScript, /grabTaskLeaseRevoked/);
   assert.match(
     contentScript,

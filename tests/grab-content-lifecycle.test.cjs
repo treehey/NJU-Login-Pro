@@ -8,10 +8,14 @@ const vm = require('node:vm');
 const grabModule = require('../grab-engine.js');
 const grabTaskModel = require('../grab-task-model.js');
 
-const contentSource = readFileSync(resolve(__dirname, '..', 'content-grab.js'), 'utf8');
-const lifecycleStart = contentSource.indexOf('function sendGrabRuntimeMessage');
-const lifecycleEnd = contentSource.indexOf('// ============ 点击式验证码离线采样');
-const lifecycleSource = contentSource.slice(lifecycleStart, lifecycleEnd);
+const domAdapterSource = readFileSync(resolve(__dirname, '..', 'grab-dom-adapter.js'), 'utf8');
+const radarUiSource = readFileSync(resolve(__dirname, '..', 'grab-radar-ui.js'), 'utf8');
+const recoverySource = readFileSync(resolve(__dirname, '..', 'grab-recovery-coordinator.js'), 'utf8');
+const pageDetectorsSource = domAdapterSource.slice(
+  domAdapterSource.indexOf('function isGrabLoginPage('),
+  domAdapterSource.indexOf('globalThis.NjuGrabDomAdapter =')
+);
+const lifecycleSource = `${pageDetectorsSource}\n${radarUiSource}\n${recoverySource}`;
 
 function deferred() {
   let resolve;
