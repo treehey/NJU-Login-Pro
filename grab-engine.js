@@ -95,6 +95,7 @@
       : null;
     const scopeDeferredTargetCount = nonNegativeInteger(source?.scopeDeferredTargetCount);
     const publicDeferredTargetCount = nonNegativeInteger(source?.publicDeferredTargetCount);
+    const nextEligibleAt = Math.max(0, Number(source?.nextEligibleAt) || 0);
     return {
       mode,
       round: nonNegativeInteger(defaults.round ?? source?.round),
@@ -104,6 +105,7 @@
       deferredTargetCount: nonNegativeInteger(source?.deferredTargetCount),
       ...(scopeDeferredTargetCount > 0 ? { scopeDeferredTargetCount } : {}),
       ...(publicDeferredTargetCount > 0 ? { publicDeferredTargetCount } : {}),
+      ...(nextEligibleAt > 0 ? { nextEligibleAt } : {}),
       materializedQueryCount: nonNegativeInteger(source?.materializedQueryCount),
       candidateCount: nonNegativeInteger(source?.candidateCount),
       fallbackReason: SCAN_FALLBACK_REASONS.has(fallbackReason) ? fallbackReason : null,
@@ -238,6 +240,7 @@
     const onState = typeof deps.onState === 'function' ? deps.onState : () => {};
     const onLog = typeof deps.onLog === 'function' ? deps.onLog : () => {};
     const onStopped = typeof deps.onStopped === 'function' ? deps.onStopped : () => {};
+    const onEvent = typeof deps.onEvent === 'function' ? deps.onEvent : () => {};
     const minimumRestMs = Math.max(0, Number(deps.minimumRestMs ?? 100));
     const uncertainCommitMs = Math.max(1000, Number(deps.uncertainCommitMs ?? 10000));
     const random = typeof deps.random === 'function' ? deps.random : Math.random;
@@ -455,16 +458,25 @@
       run.state.phase = phase;
       if (message) log(run, message);
       publish(run);
-      onStopped(snapshot(run));
+      const currentSnapshot = snapshot(run);
+      if (phase === 'COMPLETED') {
+        onEvent({ type: 'TASK_COMPLETED', phase, message, snapshot: currentSnapshot });
+      } else if (phase === 'PAUSED_AUTH' || phase === 'PAUSED_STRUCTURE') {
+        onEvent({ type: 'MANUAL_ATTENTION', phase, message, snapshot: currentSnapshot });
+      }
+      onStopped(currentSnapshot);
     }
 
     function markSelected(run, target, candidate, message) {
       const state = run.targets.get(target.targetId);
       const group = groupForTarget(run, target.targetId);
       const groupWasSatisfied = group ? isGroupSatisfied(run, group) : false;
+      const wasSelected = state.phase === TARGET_PHASE.SELECTED;
       state.phase = TARGET_PHASE.SELECTED;
       state.lastOutcome = OUTCOME.SUCCESS;
       state.lastMessage = message || '已确认选课结果';
+      delete state.deferredReason;
+      delete state.requiredScope;
       state.candidateId = candidate?.id || state.candidateId;
       state.uncertainUntil = 0;
       state.retryAt = 0;
@@ -482,11 +494,16 @@
           siblingState.phase = TARGET_PHASE.SKIPPED;
           siblingState.lastOutcome = OUTCOME.GROUP_SATISFIED;
           siblingState.lastMessage = `课程组“${group.label}”已满足要求数量`;
+          delete siblingState.deferredReason;
+          delete siblingState.requiredScope;
           siblingState.retryAt = 0;
           siblingState.transientFailures = 0;
         }
       }
       log(run, `✅ "${targetName(target)}" 已确认选课成功${candidate?.label ? `（${candidate.label}）` : ''}`);
+      if (!wasSelected) {
+        onEvent({ type: 'TARGET_SELECTED', target, candidate, message: state.lastMessage });
+      }
       if (group && !groupWasSatisfied && isGroupSatisfied(run, group)) {
         log(run, `🏁 课程组“${group.label}”已满足 ${group.requiredCount} 项，停止尝试同组其他目标`);
       }
@@ -585,12 +602,28 @@
 
       if (matchingCandidates.length > 0
         && matchingCandidates.every(candidate => candidate?.status === CANDIDATE_STATUS.DEFERRED)) {
+        const primaryDeferred = matchingCandidates.find(candidate => candidate?.deferredReason || candidate?.label)
+          || matchingCandidates[0];
         state.phase = TARGET_PHASE.WATCHING;
         if (state.lastOutcome === 'NOT_FOUND') state.lastOutcome = null;
-        state.lastMessage = matchingCandidates.find(candidate => candidate?.label)?.label
-          || '已纳入监控，等待下轮分批查询';
+        state.lastMessage = primaryDeferred?.label || '已纳入监控，等待下轮分批查询';
+        if (primaryDeferred?.deferredReason) state.deferredReason = primaryDeferred.deferredReason;
+        else delete state.deferredReason;
+        if (primaryDeferred?.requiredScope) state.requiredScope = primaryDeferred.requiredScope;
+        else delete state.requiredScope;
+        if (primaryDeferred?.deferredReason === 'SCOPE_MISMATCH' && primaryDeferred?.requiredScope) {
+          onEvent({
+            type: 'REMOTE_SLOT_FOUND',
+            target,
+            requiredScope: primaryDeferred.requiredScope,
+            message: state.lastMessage
+          });
+        }
         return;
       }
+
+      delete state.deferredReason;
+      delete state.requiredScope;
 
       if (state.phase === TARGET_PHASE.RETRY && state.retryAt > now()) {
         state.lastMessage = '临时错误退避中，本轮只观察，不重复提交';
@@ -779,7 +812,9 @@
       run.state.lastRoundDurationMs = elapsed;
       const cadenceDelay = Math.max(minimumRestMs, run.state.interval - elapsed);
       const retryAt = activeRetryScheduleAt(run, currentTime);
-      const nextRunAt = Math.max(currentTime + cadenceDelay, retryAt);
+      // 当查询提供器反馈全员处于公共课冷却窗口时，直接对齐 nextEligibleAt 避免空转。
+      const providerEligibleAt = Number(run.state.lastScan?.nextEligibleAt) || 0;
+      const nextRunAt = Math.max(currentTime + cadenceDelay, retryAt, providerEligibleAt);
       const delay = Math.max(minimumRestMs, nextRunAt - currentTime);
       run.state.nextRunAt = currentTime + delay;
       const generation = ++run.scheduleGeneration;

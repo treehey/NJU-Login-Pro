@@ -55,6 +55,24 @@
         return fallback;
     }
 
+    function classifyFailureHtml(html) {
+        if (global.NjuAuthCommon?.classifyAuthHtmlResponse) {
+            return global.NjuAuthCommon.classifyAuthHtmlResponse(html);
+        }
+        const source = String(html || '');
+        const match = source.match(/<[^>]+id\s*=\s*["'](?:showErrorTip|msg|errormsg)["'][^>]*>([\s\S]*?)<\/[a-z0-9]+>/i)
+            || source.match(/<[^>]+class\s*=\s*["'][^"']*(?:auth_error|login-error|error-tip)[^"']*["'][^>]*>([\s\S]*?)<\/[a-z0-9]+>/i);
+        const text = match ? decodeHtml(match[1].replace(/<[^>]+>/g, ' ')).replace(/\s+/g, ' ').trim() : '';
+        if (!text) return null;
+        const isCreds = /用户名或密码|密码(?:有误|错误|不正确)/.test(text);
+        const isLocked = /(?:账号|账户).*(?:锁定|冻结)|已锁定|多次失败|请.*分钟后再试/.test(text);
+        return {
+            code: isLocked ? 'ACCOUNT_LOCKED' : (isCreds ? 'INVALID_CREDENTIALS' : 'AUTH_REJECTED'),
+            message: text.slice(0, 120),
+            needsCredentialUpdate: isCreds
+        };
+    }
+
     function responsePath(response) {
         try {
             return new URL(response?.url || AUTH_LOGIN_URL, AUTH_LOGIN_URL).pathname;
@@ -66,8 +84,11 @@
     function createAuthBackgroundLogin(deps = {}) {
         const fetchImpl = deps.fetchImpl || global.fetch?.bind(global);
         const sliderRuntime = deps.sliderRuntime || global.NjuAuthSliderCaptcha;
+        const now = typeof deps.now === 'function' ? deps.now : () => Date.now();
 
         async function login(options = {}) {
+            const startedAt = now();
+            const elapsed = () => Math.max(0, Math.round(now() - startedAt));
             if (typeof fetchImpl !== 'function') throw new Error('后台网络运行时不可用');
             if (!sliderRuntime?.solve || !sliderRuntime?.encryptForPage) {
                 throw new Error('滑块认证运行时未加载');
@@ -76,7 +97,7 @@
             const username = String(options.username || '').trim();
             const password = String(options.password || '');
             if (!username || !password) {
-                return { ok: false, attention: true, error: '统一认证账号或密码未配置' };
+                return { ok: false, attention: true, code: 'MISSING_CREDENTIALS', error: '统一认证账号或密码未配置', durationMs: elapsed() };
             }
 
             const signal = options.signal;
@@ -88,14 +109,20 @@
             });
             if (!loginResponse?.ok) throw new Error(`认证页加载失败 (${loginResponse?.status || 'unknown'})`);
             if (responsePath(loginResponse) !== AUTH_LOGIN_PATH) {
-                return { ok: true, alreadyAuthenticated: true };
+                return { ok: true, alreadyAuthenticated: true, needsCaptcha: false, durationMs: elapsed() };
             }
 
             const loginHtml = await loginResponse.text();
             const form = parsePasswordLoginForm(loginHtml, loginResponse.url || AUTH_LOGIN_URL);
             if (!form?.salt || form.salt.length !== 16 || !form.execution
                 || new URL(form.action).origin !== AUTH_ORIGIN) {
-                return { ok: false, attention: true, error: '认证页结构已变化，请在认证页登录' };
+                return {
+                    ok: false,
+                    attention: true,
+                    code: 'FORM_STRUCTURE_CHANGED',
+                    error: '认证页结构已变化，请在认证页登录',
+                    durationMs: elapsed()
+                };
             }
 
             const captchaResponse = await request(
@@ -121,7 +148,9 @@
                     return {
                         ok: false,
                         attention: true,
-                        error: '后台滑块验证未通过，请在认证页登录'
+                        code: 'SLIDER_FAILED',
+                        error: '后台滑块验证未通过，请在认证页登录',
+                        durationMs: elapsed()
                     };
                 }
             }
@@ -149,17 +178,34 @@
                 throw new Error(`统一认证提交失败 (${submitResponse?.status || 'unknown'})`);
             }
             if (responsePath(submitResponse) !== AUTH_LOGIN_PATH) {
-                return { ok: true, alreadyAuthenticated: false, needsCaptcha };
+                return { ok: true, alreadyAuthenticated: false, needsCaptcha, durationMs: elapsed() };
+            }
+
+            const failureHtml = typeof submitResponse.text === 'function'
+                ? await submitResponse.text().catch(() => '')
+                : '';
+            const classified = classifyFailureHtml(failureHtml);
+            if (classified?.message) {
+                return {
+                    ok: false,
+                    attention: true,
+                    code: classified.code,
+                    needsCredentialUpdate: Boolean(classified.needsCredentialUpdate),
+                    error: classified.message,
+                    durationMs: elapsed()
+                };
             }
 
             return {
                 ok: false,
                 attention: true,
-                error: '统一认证未完成，请在认证页确认账号或安全验证'
+                code: 'AUTH_INCOMPLETE',
+                error: '统一认证未完成，请在认证页确认账号或安全验证',
+                durationMs: elapsed()
             };
         }
 
-        return Object.freeze({ login });
+        return Object.freeze({ login, classifyFailureHtml });
     }
 
     global.NjuAuthBackgroundLogin = Object.freeze({
@@ -167,6 +213,7 @@
         AUTH_LOGIN_URL,
         AUTH_LOGIN_PATH,
         parsePasswordLoginForm,
+        classifyFailureHtml,
         createAuthBackgroundLogin
     });
 })(typeof globalThis !== 'undefined' ? globalThis : window);

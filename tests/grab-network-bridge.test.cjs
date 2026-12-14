@@ -28,10 +28,11 @@ class FakeXmlHttpRequest extends EventTarget {
     this.requestBody = body;
   }
 
-  complete({ status = 200, responseText = '', responseType = '' } = {}) {
+  complete({ status = 200, responseText = '', responseType = '', responseURL = '' } = {}) {
     this.status = status;
     this.responseText = responseText;
     this.responseType = responseType;
+    this.responseURL = responseURL;
     this.dispatchEvent(new Event('loadend'));
   }
 
@@ -854,4 +855,43 @@ test('defers a scoped search instead of replaying an unrelated catalog template'
   assert.equal(detail.ok, true);
   assert.equal(detail.results[0].outcome, 'OUT_OF_SCOPE');
   assert.match(detail.results[0].message, /收藏/);
+});
+
+test('detects auth expiry from XHR responseURL redirect and clears stale templates without exposing string window flag', async () => {
+  const { context, document } = installBridge();
+  assert.equal(Object.hasOwn(context, '__njuAutoGrabNetworkBridgeV1__'), false, 'must not expose plain string window fingerprint');
+
+  captureQueryTemplate(context, 'programCourse.do', 'ZY');
+  const firstPromise = nextCourseDetail(document);
+  document.dispatchEvent(new CustomEvent('nju-autograb-course-query-v1', {
+    detail: JSON.stringify({
+      action: 'query',
+      requestId: 'redirect-check-1',
+      searches: [{ searchId: 't1', query: '课程甲', queryScope: 'ZY' }]
+    })
+  }));
+  await new Promise(resolve => setImmediate(resolve));
+  const replayed = FakeXmlHttpRequest.instances.at(-1);
+  replayed.complete({
+    status: 200,
+    responseText: '<html><body>generic portal page</body></html>',
+    responseURL: 'https://authserver.nju.edu.cn/authserver/login?service=https://xk.nju.edu.cn/'
+  });
+
+  const detail = await firstPromise;
+  assert.equal(detail.ok, true);
+  assert.equal(detail.results[0].outcome, 'AUTH_EXPIRED');
+
+  // 过期模板被清除后，再次查询应返回 UNSUPPORTED（不会继续重放旧模板）
+  const secondPromise = nextCourseDetail(document);
+  document.dispatchEvent(new CustomEvent('nju-autograb-course-query-v1', {
+    detail: JSON.stringify({
+      action: 'query',
+      requestId: 'redirect-check-2',
+      searches: [{ searchId: 't1', query: '课程甲', queryScope: 'ZY' }]
+    })
+  }));
+  const secondDetail = await secondPromise;
+  assert.equal(secondDetail.ok, false);
+  assert.equal(secondDetail.outcome, 'UNSUPPORTED');
 });

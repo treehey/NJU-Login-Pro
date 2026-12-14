@@ -349,12 +349,27 @@
 
   function updateTargetFilters(configValue, targetId, filters) {
     const config = normalizeTaskConfig(configValue);
-    const groups = config.groups.map(group => ({
-      ...group,
-      targets: group.targets.map(target => target.targetId === targetId && target.kind === TARGET_KIND.KEYWORD
-        ? { ...target, filters: normalizeTargetFilters(filters) }
-        : target)
-    }));
+    const normalizedFilters = normalizeTargetFilters(filters);
+    const groups = config.groups.map(group => {
+      let updatedSingletonTarget = null;
+      const nextTargets = group.targets.map(target => {
+        if (target.targetId !== targetId || target.kind !== TARGET_KIND.KEYWORD) return target;
+        const nextTarget = normalizeTarget({ ...target, filters: normalizedFilters });
+        if (group.targets.length === 1 && group.groupId === singletonGroupId(target)) {
+          updatedSingletonTarget = nextTarget;
+        }
+        return nextTarget;
+      });
+      if (updatedSingletonTarget) {
+        return {
+          ...group,
+          groupId: singletonGroupId(updatedSingletonTarget),
+          label: targetLabel(updatedSingletonTarget),
+          targets: nextTargets
+        };
+      }
+      return { ...group, targets: nextTargets };
+    });
     return normalizeTaskConfigWithGroups(config, groups);
   }
 

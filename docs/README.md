@@ -24,10 +24,11 @@
 - [点击验证码采样](CLICK_CAPTCHA_SAMPLING.md)：采样、导入和数据约定。
 - [点击验证码架构方案](CLICK_CAPTCHA_ARCHITECTURE_PLAN.md)：模型路线和冻结评测过程。
 - [点击验证码工作计划](CLICK_CAPTCHA_WORKPLAN.md)：历史开发计划和进度日志。
-- [OCR 改进计划](OCR_IMPROVEMENT_PLAN.md)：旧版图形验证码的历史优化过程。
+- [OCR 改进计划](OCR_IMPROVEMENT_PLAN.md)：历史资料（旧版四位验证码链路已从当前扩展移除）。
 
 ## 发布说明
 
+- [v6.6.0](RELEASE_NOTES_v6.6.0.md)
 - [v6.5.0](RELEASE_NOTES_v6.5.0.md)
 - [v6.4.0](RELEASE_NOTES_v6.4.0.md)
 - [v6.3.4](RELEASE_NOTES_v6.3.4.md)

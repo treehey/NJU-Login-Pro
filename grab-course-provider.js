@@ -1,22 +1,32 @@
 (function initNjuGrabCourseProvider(global) {
   'use strict';
 
+  const sharedConstants = global.NjuGrabConstants
+    || (typeof require === 'function' ? require('./grab-constants.js') : null);
+
   const QUERY_EVENT = 'nju-autograb-course-query-v1';
   const RESULT_EVENT = 'nju-autograb-course-result-v1';
   // Keep a hard per-scan bound. Public catalogs use a separate three-course,
   // one-second lane so a fast favorite/professional cadence cannot burst the
   // public endpoint; the bridge still serializes every individual request.
-  const DEFAULT_MAX_SEARCHES = 12;
-  const DEFAULT_MAX_MATERIALIZATIONS = 2;
-  const PUBLIC_QUERY_SCOPES = new Set(['GG', 'GG01', 'GG02']);
-  const PUBLIC_QUERY_BATCH_SIZE = 3;
-  const PUBLIC_QUERY_MIN_INTERVAL_MS = 1000;
+  const DEFAULT_MAX_SEARCHES = sharedConstants?.DEFAULT_MAX_SEARCHES ?? 12;
+  const DEFAULT_MAX_MATERIALIZATIONS = sharedConstants?.DEFAULT_MAX_MATERIALIZATIONS ?? 2;
+  const PUBLIC_QUERY_SCOPES = sharedConstants?.PUBLIC_COURSE_SCOPES ?? new Set(['GG', 'GG01', 'GG02']);
+  const PUBLIC_QUERY_BATCH_SIZE = sharedConstants?.PUBLIC_QUERY_BATCH_SIZE ?? 3;
+  const PUBLIC_QUERY_MIN_INTERVAL_MS = sharedConstants?.PUBLIC_QUERY_MIN_INTERVAL_MS ?? 1000;
+  const DEFERRED_REASON = sharedConstants?.DEFERRED_REASON ?? Object.freeze({
+    SCOPE_TEMPLATE_MISSING: 'SCOPE_TEMPLATE_MISSING',
+    SCOPE_MISMATCH: 'SCOPE_MISMATCH',
+    PUBLIC_COOLDOWN: 'PUBLIC_COOLDOWN',
+    PUBLIC_BATCH_ROTATION: 'PUBLIC_BATCH_ROTATION',
+    BATCH_ROTATION: 'BATCH_ROTATION'
+  });
   const SCAN_MODE = Object.freeze({
     NETWORK: 'NETWORK',
     NETWORK_WITH_DOM: 'NETWORK_WITH_DOM',
     DOM_FALLBACK: 'DOM_FALLBACK'
   });
-  const QUERY_SCOPE_LABELS = Object.freeze({
+  const QUERY_SCOPE_LABELS = sharedConstants?.COURSE_SCOPE_LABELS ?? Object.freeze({
     ZY: '专业',
     GG: '公共',
     GG01: '公选课',
@@ -28,7 +38,7 @@
     SC: '收藏',
     QB: '课表查询'
   });
-  const LEGACY_QUERY_SCOPE_ALIASES = Object.freeze({
+  const LEGACY_QUERY_SCOPE_ALIASES = sharedConstants?.LEGACY_COURSE_SCOPE_ALIASES ?? Object.freeze({
     TCT1: 'ZY',
     TCT2: 'KZY',
     TCT3: 'GG01',
@@ -37,6 +47,7 @@
   });
 
   function normalizeQueryScope(scope) {
+    if (sharedConstants?.normalizeCourseScope) return sharedConstants.normalizeCourseScope(scope);
     const normalized = String(scope || '').trim().toUpperCase();
     return LEGACY_QUERY_SCOPE_ALIASES[normalized] || normalized;
   }
@@ -81,6 +92,7 @@
     const shadowComparison = normalizeShadowComparison(value.shadowComparison);
     const scopeDeferredTargetCount = Math.max(0, Number(value.scopeDeferredTargetCount) || 0);
     const publicDeferredTargetCount = Math.max(0, Number(value.publicDeferredTargetCount) || 0);
+    const nextEligibleAt = Math.max(0, Number(value.nextEligibleAt) || 0);
     const diagnostics = Object.freeze({
       mode: value.mode,
       queriedTargetCount: Math.max(0, Number(value.queriedTargetCount) || 0),
@@ -90,6 +102,7 @@
       fallbackReason: value.fallbackReason || null,
       ...(scopeDeferredTargetCount > 0 ? { scopeDeferredTargetCount } : {}),
       ...(publicDeferredTargetCount > 0 ? { publicDeferredTargetCount } : {}),
+      ...(nextEligibleAt > 0 ? { nextEligibleAt } : {}),
       ...(shadowComparison ? { shadowComparison } : {})
     });
     Object.defineProperty(result, 'diagnostics', {
@@ -123,7 +136,9 @@
         })).filter(search => search.query);
       if (safeSearches.length === 0) return [];
 
-      const timeoutMs = timeoutBaseMs + safeSearches.length * 1800;
+      // 对齐桥接层单请求 5000ms 超时与公共课 3 门 1000ms 批次冷却，避免慢网络被过早截断。
+      const publicCooldownAllowanceMs = Math.floor(safeSearches.length / PUBLIC_QUERY_BATCH_SIZE) * PUBLIC_QUERY_MIN_INTERVAL_MS;
+      const timeoutMs = timeoutBaseMs + safeSearches.length * 3200 + publicCooldownAllowanceMs;
       return new Promise((resolve, reject) => {
         let settled = false;
         let timer = null;
@@ -211,12 +226,23 @@
         rotationCursors[lane] = rotationCursor + 1;
         return [targets[rotationCursor % targets.length]];
       }
-      const selected = [targets[0]];
-      const rotating = targets.slice(1);
-      for (let index = 0; index < limit - 1; index += 1) {
+      // 存在明确优先级差异时，优先固定高优先级梯队并在剩余边界桶内公平轮转；
+      // 全部同优先级时保持“固定首位 + 其余轮转”的既有契约。
+      const priorities = targets.map(target => Number(target?.priority || 0));
+      const highestPriority = Math.max(...priorities);
+      const lowestPriority = Math.min(...priorities);
+      let pinnedCount = 1;
+      if (highestPriority > lowestPriority) {
+        const highTierCount = priorities.filter(value => value === highestPriority).length;
+        pinnedCount = Math.min(limit - 1, highTierCount);
+      }
+      const selected = targets.slice(0, pinnedCount);
+      const rotating = targets.slice(pinnedCount);
+      const remainingSlots = limit - selected.length;
+      for (let index = 0; index < remainingSlots; index += 1) {
         selected.push(rotating[(rotationCursor + index) % rotating.length]);
       }
-      rotationCursors[lane] = (rotationCursor + limit - 1) % rotating.length;
+      rotationCursors[lane] = (rotationCursor + remainingSlots) % rotating.length;
       return selected;
     }
 
@@ -312,7 +338,8 @@
       };
     }
 
-    function deferredCandidate(target, label = '已纳入监控，等待下轮分批查询') {
+    function deferredCandidate(target, label = '已纳入监控，等待下轮分批查询', meta = {}) {
+      const requiredScope = normalizeQueryScope(meta.requiredScope);
       return {
         id: `deferred:${target.targetId}`,
         teachingClassId: target.teachingClassId || null,
@@ -327,7 +354,9 @@
         row: null,
         choiceBtn: null,
         source: 'DEFERRED',
-        status: candidateStatus.DEFERRED || 'DEFERRED'
+        status: candidateStatus.DEFERRED || 'DEFERRED',
+        ...(meta.deferredReason ? { deferredReason: meta.deferredReason } : {}),
+        ...(requiredScope ? { requiredScope } : {})
       };
     }
 
@@ -360,16 +389,22 @@
       if (requiredScope) {
         return deferredCandidate(
           target,
-          `等待进入${queryScopeLabel(requiredScope)}课程分类后继续查询`
+          `等待进入${queryScopeLabel(requiredScope)}课程分类后继续查询`,
+          { deferredReason: DEFERRED_REASON.SCOPE_TEMPLATE_MISSING, requiredScope }
         );
       }
       if (activeScope) {
         return deferredCandidate(
           target,
-          `本轮在${queryScopeLabel(activeScope)}课程分类未找到，继续轮查其他课程分类`
+          `本轮在${queryScopeLabel(activeScope)}课程分类未找到，继续轮查其他课程分类`,
+          { deferredReason: DEFERRED_REASON.SCOPE_MISMATCH }
         );
       }
-      return deferredCandidate(target, '当前页面不属于可查询课程分类，等待进入课程分类');
+      return deferredCandidate(
+        target,
+        '当前页面不属于可查询课程分类，等待进入课程分类',
+        { deferredReason: DEFERRED_REASON.SCOPE_TEMPLATE_MISSING }
+      );
     }
 
     function candidatesForTarget(networkResult, target) {
@@ -553,7 +588,10 @@
               ? '公共课每批最多查询 3 门，等待下批轮转'
               : '公共课查询冷却中，其他课程仍按设定间隔检查'
             : undefined;
-          result.set(target.targetId, [deferredCandidate(target, label)]);
+          const deferredReason = publicDeferred
+            ? (selection.publicDue ? DEFERRED_REASON.PUBLIC_BATCH_ROTATION : DEFERRED_REASON.PUBLIC_COOLDOWN)
+            : DEFERRED_REASON.BATCH_ROTATION;
+          result.set(target.targetId, [deferredCandidate(target, label, { deferredReason })]);
         }
       }
       const searches = selectedTargets.map(target => ({
@@ -603,16 +641,19 @@
         const networkResult = bySearchId.get(target.targetId);
         if (!networkResult) continue;
         if (networkResult.outcome === 'OUT_OF_SCOPE') {
+          const missingScope = normalizeQueryScope(networkResult.queryScope || target.queryScope || target.teachingClassType);
           if (target.teachingClassId && canPageVerifyTarget(target)) {
             outOfScopeExactTargets.push({
               target,
+              requiredScope: missingScope,
               message: networkResult.message || '等待进入对应课程分类查询'
             });
           } else {
             scopeDeferredCount += 1;
             result.set(target.targetId, [deferredCandidate(
               target,
-              networkResult.message || '等待进入对应课程分类查询'
+              networkResult.message || '等待进入对应课程分类查询',
+              { deferredReason: DEFERRED_REASON.SCOPE_TEMPLATE_MISSING, requiredScope: missingScope }
             )]);
           }
           continue;
@@ -631,7 +672,8 @@
             scopeDeferredCount += 1;
             result.set(target.targetId, [deferredCandidate(
               target,
-              `在${queryScopeLabel(observedScope)}课程分类发现余量，等待进入该分类完成提交`
+              `在${queryScopeLabel(observedScope)}课程分类发现余量，等待进入该分类完成提交`,
+              { deferredReason: DEFERRED_REASON.SCOPE_MISMATCH, requiredScope: observedScope }
             )]);
             continue;
           }
@@ -664,13 +706,21 @@
               continue;
             }
             scopeDeferredCount += 1;
-            result.set(entry.target.targetId, [deferredCandidate(entry.target, entry.message)]);
+            result.set(entry.target.targetId, [deferredCandidate(
+              entry.target,
+              entry.message,
+              { deferredReason: DEFERRED_REASON.SCOPE_TEMPLATE_MISSING, requiredScope: entry.requiredScope }
+            )]);
           }
         } catch (error) {
           if (error?.name === 'AbortError') throw error;
           for (const entry of outOfScopeExactTargets) {
             scopeDeferredCount += 1;
-            result.set(entry.target.targetId, [deferredCandidate(entry.target, entry.message)]);
+            result.set(entry.target.targetId, [deferredCandidate(
+              entry.target,
+              entry.message,
+              { deferredReason: DEFERRED_REASON.SCOPE_TEMPLATE_MISSING, requiredScope: entry.requiredScope }
+            )]);
           }
         }
       }
@@ -709,12 +759,18 @@
           ? candidates.filter(candidate => candidate?.status !== candidateStatus.DEFERRED).length
           : 0);
       }, 0);
+      // 当本轮因全部剩余目标均处于公共课冷却而未发出任何查询时，向上层透传下次可查时间以消除空转轮询。
+      const allDeferredByPublicCooldown = searches.length === 0
+        && selection.publicDeferredTargetIds.size === normalizedTargets.length
+        && !selection.publicDue
+        && publicNextQueryAt > now();
       return attachDiagnostics(result, {
         mode: usedDom ? SCAN_MODE.NETWORK_WITH_DOM : SCAN_MODE.NETWORK,
         queriedTargetCount: searches.length,
         deferredTargetCount: Math.max(0, targets.length - selectedTargets.length),
         publicDeferredTargetCount: selection.publicDeferredTargetIds.size,
         scopeDeferredTargetCount: scopeDeferredCount,
+        ...(allDeferredByPublicCooldown ? { nextEligibleAt: publicNextQueryAt } : {}),
         materializedQueryCount,
         candidateCount,
         fallbackReason: null,

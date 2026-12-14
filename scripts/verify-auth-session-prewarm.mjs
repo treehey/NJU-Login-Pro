@@ -8,7 +8,8 @@ const __filename = fileURLToPath(import.meta.url);
 const root = path.resolve(path.dirname(__filename), '..');
 const read = relative => readFile(path.join(root, relative), 'utf8');
 
-const [loginSource, runtimeSource, bridgeSource, manifestText, popupSource, popupHtml, buildScript] = await Promise.all([
+const [commonSource, loginSource, runtimeSource, bridgeSource, manifestText, popupSource, popupHtml, buildScript] = await Promise.all([
+  read('auth-common.js'),
   read('auth-background-login.js'),
   read('auth-session-prewarm.js'),
   read('auth-prewarm-bridge.js'),
@@ -19,11 +20,12 @@ const [loginSource, runtimeSource, bridgeSource, manifestText, popupSource, popu
 ]);
 
 const sandbox = {
-  console, Date, Error, Number, String, Boolean, Object, Promise, Array, Set,
+  console, Date, Error, Number, String, Boolean, Object, Promise, Array, Set, Map,
   URL, URLSearchParams
 };
 sandbox.globalThis = sandbox;
 vm.createContext(sandbox);
+vm.runInContext(commonSource, sandbox, { filename: 'auth-common.js' });
 vm.runInContext(loginSource, sandbox, { filename: 'auth-background-login.js' });
 vm.runInContext(runtimeSource, sandbox, { filename: 'auth-session-prewarm.js' });
 
@@ -272,6 +274,88 @@ function createControllerHarness(settings = eligibleSettings(), options = {}) {
   const restart = await harness.controller.start('after-logout');
   assert.equal(restart.suppressed, true);
   assert.equal(harness.authenticateCalls, 1, 'Logout must suppress another attempt in this browser session.');
+}
+
+// 并发 start() 与 reconcileSettings() 必须由状态队列串行化，绝不触发双重 authenticate()。
+{
+  const auth = deferred();
+  const harness = createControllerHarness(eligibleSettings(), { authentication: { login: () => auth.promise } });
+  const [runA, runB, runC] = [
+    harness.controller.start('startup'),
+    harness.controller.start('concurrent-startup'),
+    harness.controller.reconcileSettings()
+  ];
+  await new Promise(resolve => setImmediate(resolve));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(harness.authenticateCalls, 1, 'Concurrent start/reconcile calls must serialize and authenticate at most once.');
+  auth.resolve({ ok: true });
+  const states = await Promise.all([runA, runB, runC]);
+  assert.equal(states[0].phase, 'ready');
+}
+
+// 后台登录返回 HTML 中的精准错误提取（密码错误/锁定/强改密）与手动重试校验。
+{
+  const errorHtml = `${loginHtml}<span id="showErrorTip">您提供的用户名或者密码有误</span>`;
+  const harness = createLoginHarness([
+    mockResponse({ url: loginRuntime.AUTH_LOGIN_URL, text: loginHtml }),
+    mockResponse({ url: 'https://authserver.nju.edu.cn/authserver/checkNeedCaptcha.htl', json: { isNeed: false } }),
+    mockResponse({ url: loginRuntime.AUTH_LOGIN_URL, text: errorHtml })
+  ]);
+  const result = await harness.transport.login({ username: '12345678', password: 'wrong' });
+  assert.equal(result.ok, false);
+  assert.equal(result.code, 'INVALID_CREDENTIALS');
+  assert.equal(result.needsCredentialUpdate, true);
+  assert.match(result.error, /用户名或者密码有误/);
+}
+
+{
+  let attempt = 0;
+  const harness = createControllerHarness(eligibleSettings({ nju_auth_prewarm_enabled: false }), {
+    authentication: {
+      login: async () => {
+        attempt += 1;
+        return attempt === 1
+          ? { ok: false, attention: true, code: 'NETWORK_ERROR', error: '网络暂不可用' }
+          : { ok: true, alreadyAuthenticated: true, durationMs: 42 };
+      }
+    }
+  });
+  const first = await harness.controller.retry('manual');
+  assert.equal(first.phase, 'attention');
+  const second = await harness.controller.retry('manual');
+  assert.equal(second.phase, 'ready');
+  assert.equal(second.durationMs, 42);
+  assert.equal(harness.authenticateCalls, 2, 'Manual retry must bypass one-shot attempted lockout.');
+}
+
+// 多标签页 SSO 并发防踩踏锁（同标签页绝不误判 peerCompleted、等待标签页最多重刷一次）与扩展图标角标状态计算。
+{
+  let currentNow = 1000;
+  const coordinator = runtime.createAuthTabCoordinator({ now: () => currentNow });
+  const first = coordinator.acquire(101);
+  assert.equal(first.acquired, true);
+  const second = coordinator.acquire(102);
+  assert.equal(second.acquired, false);
+  assert.equal(second.peerCompleted, false);
+  coordinator.markAuthenticated(101);
+  // 同一标签页（101）退出后再回到登录页，绝不能收到 peerCompleted 导致反复重载循环。
+  const sameTabAfterLogout = coordinator.acquire(101);
+  assert.equal(sameTabAfterLogout.peerCompleted, false);
+  assert.equal(sameTabAfterLogout.acquired, true);
+  coordinator.release(sameTabAfterLogout.leaseId, false, 101);
+  // 并发等待的其他标签页（102）只会被通知一次 peerCompleted，第二次不会循环刷新。
+  const siblingAfterDone = coordinator.acquire(102);
+  assert.equal(siblingAfterDone.peerCompleted, true);
+  const siblingSecondTry = coordinator.acquire(102);
+  assert.equal(siblingSecondTry.peerCompleted, false);
+  currentNow += 10000;
+  const later = coordinator.acquire(103);
+  assert.equal(later.acquired, true);
+
+  assert.equal(runtime.computeActionBadge({ grabState: { running: true, remainingCount: 3 } }).text, '3');
+  assert.equal(runtime.computeActionBadge({ grabState: { phase: 'PAUSED_AUTH', authRecovery: { pending: true } } }).text, '登');
+  assert.equal(runtime.computeActionBadge({ grabState: { phase: 'PAUSED_AUTH', authRecovery: { pending: true, stage: 'MANUAL_REQUIRED' } } }).text, '!');
+  assert.equal(runtime.computeActionBadge({ grabState: { phase: 'COMPLETED', selectedCount: 2 } }).text, '2✓');
 }
 
 const manifest = JSON.parse(manifestText);

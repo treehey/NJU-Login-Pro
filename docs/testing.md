@@ -46,15 +46,11 @@ python scripts/serve-click-captcha-fixture.py
 python scripts/verify-click-captcha-target-count.py
 ```
 
-## 旧版图形验证码回归
+## 旧版图形验证码回归（历史资料）
 
-旧版认证页四位图形验证码使用独立历史样本：
+旧版认证页四位图形验证码使用独立历史样本（仅用于历史回归研究，当前扩展已移除该链路）：
 
-```powershell
-node scripts/run-regression.mjs all
-```
-
-该命令需要 Playwright。旧页面当前不是生产认证页的主要形态，结果不能代表拼图滑块成功率。
+旧版运行时和模型已从当前扩展移除；历史样本、实验脚本和结果仅用于审计，不属于现行测试入口，也不能代表拼图滑块成功率。
 
 ## 发布包检查
 

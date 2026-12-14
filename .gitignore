@@ -12,10 +12,13 @@ node_modules/
 *.log
 
 # Editor and operating-system files
+.claude/
 .idea/
 .vscode/
 .DS_Store
 Thumbs.db
+*.tmp
+*.bak
 
 # Captured site pages are local diagnostics, not redistributable fixtures
 /选课.html

@@ -24,22 +24,29 @@
     function classifyFeedback(value) {
       const text = safeText(value);
       if (!text) return null;
+      // 按“认证/验证 > 永久性规则阻断/精确冲突 > 限流/服务异常 > 满员 > 泛化拒绝”排序，
+      // 防止复合提示（如“名额已满且存在时间冲突”）被误归类为普通满员。
       if (/未登录|登录(?:状态)?(?:已)?(?:失效|过期)|重新登录|loginURL/i.test(text)) return outcome.AUTH_EXPIRED;
       if (/验证码/.test(text)) return outcome.CAPTCHA_REQUIRED;
-      if (/已满|无余量|没有余量|名额已满/.test(text)) return outcome.FULL;
       if (/冲突/.test(text)) return outcome.CONFLICT;
       if (/学分.*(?:上限|超过|超出)/.test(text)) return outcome.CREDIT_LIMIT;
       if (/(?:课程|门数).*(?:上限|超过|超出)/.test(text)) return outcome.COURSE_LIMIT;
       if (/先修|前置课程|不满足.*条件/.test(text)) return outcome.PREREQUISITE_FAILED;
-      if (/请求频繁|操作频繁|稍后再试|限流/.test(text)) return outcome.RATE_LIMITED;
       if (/重复|已经选择|已选过/.test(text)) return outcome.DUPLICATE;
+      if (/请求频繁|操作频繁|稍后再试|限流/.test(text)) return outcome.RATE_LIMITED;
       if (/服务器|系统异常|服务异常/.test(text)) return outcome.SERVER_ERROR;
+      if (/已满|无余量|没有余量|名额已满/.test(text)) return outcome.FULL;
       if (/失败|不能|不可|不允许|拒绝|未开放|未开始|已结束|不在.*(?:时间|范围)/.test(text)) return outcome.REJECTED;
       return null;
     }
 
     function isGlobalSelectionWindowRejection(message) {
       return /未开放|未开始|已结束|关闭|不在.*(?:时间|范围)/.test(safeText(message));
+    }
+
+    function shouldRetryOtherCandidate(classified, message) {
+      if (isGlobalSelectionWindowRejection(message)) return false;
+      return [outcome.FULL, outcome.CONFLICT, outcome.REJECTED].includes(classified);
     }
 
     function feedbackResult(feedbackText, { candidateScoped = false } = {}) {
@@ -71,9 +78,6 @@
         const isStatus = path === paths.status;
         const isMatchingCandidate = teachingClassId
           && safeText(event?.teachingClassId) === teachingClassId;
-        const isMatchingStatus = isStatus
-          && teachingClassId
-          && isMatchingCandidate;
         if (!isSubmit && !isStatus) continue;
 
         const status = Number(event?.status) || 0;
@@ -105,9 +109,7 @@
             return {
               outcome: classified,
               message: message || `选课提交被拒绝（code=${code}）`,
-              retryOtherCandidate: isGlobalSelectionWindowRejection(message)
-                ? false
-                : [outcome.FULL, outcome.CONFLICT, outcome.REJECTED].includes(classified)
+              retryOtherCandidate: shouldRetryOtherCandidate(classified, message)
             };
           }
           continue;
@@ -117,10 +119,11 @@
           return { outcome: outcome.SUCCESS, message: message || '服务端已确认该教学班选课成功' };
         }
         if (code === '-1') {
+          const classified = classifyFeedback(message) || outcome.REJECTED;
           return {
-            outcome: classifyFeedback(message) || outcome.REJECTED,
+            outcome: classified,
             message: message || '服务端确认该教学班选课失败',
-            retryOtherCandidate: true
+            retryOtherCandidate: shouldRetryOtherCandidate(classified, message)
           };
         }
       }
@@ -134,8 +137,11 @@
           message: safeText(observation.domMessage) || '页面已显示该教学班为已选'
         };
       }
-      return feedbackResult(observation.feedbackText, { candidateScoped: Boolean(observation.candidate) })
-        || networkResult(observation.candidate, observation.networkEvents);
+      // 带有精确 teachingClassId 的服务端响应优先于无教学班身份的全局页面提示，
+      // 避免页面残留旧提示覆盖当前教学班已确认的 SUCCESS 或具体拒绝结果。
+      const network = networkResult(observation.candidate, observation.networkEvents);
+      if (network) return network;
+      return feedbackResult(observation.feedbackText, { candidateScoped: Boolean(observation.candidate) });
     }
 
     return Object.freeze({ evaluate });

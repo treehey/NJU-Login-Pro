@@ -2,7 +2,8 @@
 (function installGrabNetworkBridge(global) {
   'use strict';
 
-  const INSTALL_FLAG = '__njuAutoGrabNetworkBridgeV1__';
+  // 使用 Symbol 避免在 window 上暴露可枚举或明文字符串指纹。
+  const INSTALL_SYMBOL = Symbol.for('nju.autograb.networkBridge.v1');
   const EVENT_NAME = 'nju-autograb-network-v1';
   const VOLUNTEER_ARM_EVENT = 'nju-autograb-volunteer-arm-v1';
   const COURSE_QUERY_EVENT = 'nju-autograb-course-query-v1';
@@ -61,15 +62,46 @@
     return COURSE_SCOPE_ALIASES[scope] || scope;
   }
 
-  if (global[INSTALL_FLAG]) return;
-  Object.defineProperty(global, INSTALL_FLAG, { value: true, configurable: false });
+  if (global[INSTALL_SYMBOL]) return;
+  Object.defineProperty(global, INSTALL_SYMBOL, { value: true, configurable: false, enumerable: false });
 
   let requestSequence = 0;
   let armedVolunteerTeachingClass = null;
   let latestCourseQueryTemplate = null;
+  let latestTemplateBatchId = '';
   const courseQueryTemplatesByScope = new Map();
   const unscopedCourseQueryCursors = new Map();
   const activeCourseQueries = new Map();
+
+  function clearStaleQueryTemplates() {
+    latestCourseQueryTemplate = null;
+    latestTemplateBatchId = '';
+    courseQueryTemplatesByScope.clear();
+    unscopedCourseQueryCursors.clear();
+  }
+
+  function recordCourseQueryTemplate(template) {
+    const context = queryContext(template?.body);
+    // 切换选课批次时清空旧批次模板，避免继续重放带过期 batchCode 或旧 token 的请求。
+    if (context.electiveBatchId && latestTemplateBatchId && context.electiveBatchId !== latestTemplateBatchId) {
+      clearStaleQueryTemplates();
+    }
+    if (context.electiveBatchId) latestTemplateBatchId = context.electiveBatchId;
+    latestCourseQueryTemplate = template;
+    const scope = normalizeCourseScope(context.teachingClassType);
+    if (scope) courseQueryTemplatesByScope.set(scope, template);
+  }
+
+  function isLoginRedirectUrl(url) {
+    return Boolean(url && /authserver\/login|\/login(?:\.do)?(?:$|[?#])/i.test(String(url)));
+  }
+
+  function attachRedirectHint(response, responseUrl) {
+    if (!isLoginRedirectUrl(responseUrl)) return response;
+    if (typeof response === 'string') return `${response}\n${responseUrl}`;
+    if (response && typeof response === 'object') return `${JSON.stringify(response)}\n${responseUrl}`;
+    return String(responseUrl);
+  }
 
   function isPublicCourseQueryScope(queryScope) {
     return PUBLIC_COURSE_QUERY_SCOPES.has(normalizeCourseScope(queryScope));
@@ -342,13 +374,15 @@
   function emitResult({ requestId, path, status, body, response, transport, teachingClassId = '' }) {
     if (!path) return;
     const parsed = parseResponse(response);
+    const outcome = providerOutcome(Number(status) || 0, safeText(parsed.code), response);
+    if (outcome === 'AUTH_EXPIRED') clearStaleQueryTemplates();
     const detail = {
       requestId,
       path,
       status: Number(status) || 0,
       code: safeText(parsed.code),
       message: safeText(parsed.msg ?? parsed.message ?? parsed.extmsg),
-      outcome: providerOutcome(Number(status) || 0, safeText(parsed.code), response),
+      outcome,
       teachingClassId: (path === '/elective/volunteer.do' || path === '/elective/studentstatus.do')
         ? safeText(teachingClassId || bodyField(body, 'teachingClassId'))
         : '',
@@ -400,7 +434,7 @@
           || consumeArmedVolunteerTeachingClass(request.path);
         const querySetting = isCourseQueryPath(request.path) ? readQuerySetting(body) : null;
         if (querySetting?.data && typeof querySetting.data === 'object') {
-          latestCourseQueryTemplate = {
+          recordCourseQueryTemplate({
             path: request.path,
             method: request.method,
             url: request.url,
@@ -408,9 +442,7 @@
             headers: request.headers.slice(),
             body,
             withCredentials: Boolean(this.withCredentials)
-          };
-          const scope = normalizeCourseScope(queryContext(body).teachingClassType);
-          if (scope) courseQueryTemplatesByScope.set(scope, latestCourseQueryTemplate);
+          });
         }
         this.addEventListener('loadend', () => {
           let response = null;
@@ -425,7 +457,7 @@
             status: this.status,
             body: request.body,
             teachingClassId: request.teachingClassId,
-            response,
+            response: attachRedirectHint(response, this.responseURL),
             transport: 'xhr'
           });
         }, { once: true });
@@ -474,10 +506,12 @@
             } catch {
               response = null;
             }
+            const annotatedResponse = attachRedirectHint(response, xhr.responseURL);
             const parsed = parseResponse(response);
             const status = Number(xhr.status) || 0;
             const code = safeText(parsed.code);
-            const outcome = providerOutcome(status, code, response);
+            const outcome = providerOutcome(status, code, annotatedResponse);
+            if (outcome === 'AUTH_EXPIRED') clearStaleQueryTemplates();
             resolve({
               searchId: search.searchId,
               outcome,
@@ -612,6 +646,32 @@
       const body = init?.body;
       const teachingClassId = safeText(bodyField(body, 'teachingClassId'))
         || consumeArmedVolunteerTeachingClass(path);
+      const querySetting = isCourseQueryPath(path) ? readQuerySetting(body) : null;
+      if (querySetting?.data && typeof querySetting.data === 'object') {
+        const headers = [];
+        try {
+          if (init?.headers instanceof Headers) {
+            for (const [name, value] of init.headers.entries()) headers.push([String(name), String(value)]);
+          } else if (Array.isArray(init?.headers)) {
+            for (const pair of init.headers) {
+              if (Array.isArray(pair) && pair.length >= 2) headers.push([String(pair[0]), String(pair[1])]);
+            }
+          } else if (init?.headers && typeof init.headers === 'object') {
+            for (const [name, value] of Object.entries(init.headers)) headers.push([String(name), String(value)]);
+          }
+        } catch {
+          // Ignore malformed fetch headers.
+        }
+        recordCourseQueryTemplate({
+          path,
+          method: init?.method || 'POST',
+          url: String(url),
+          rest: [true],
+          headers,
+          body,
+          withCredentials: init?.credentials !== 'omit'
+        });
+      }
       try {
         const result = await originalFetch.apply(this, arguments);
         result.clone().text().then(response => emitResult({
@@ -620,9 +680,7 @@
           status: result.status,
           body,
           teachingClassId,
-          response: result.url && /authserver\/login|\/login(?:\.do)?$/i.test(result.url)
-            ? `${response}\n${result.url}`
-            : response,
+          response: attachRedirectHint(response, result.url),
           transport: 'fetch'
         })).catch(() => emitResult({ requestId, path, status: result.status, body, teachingClassId, response: null, transport: 'fetch' }));
         return result;

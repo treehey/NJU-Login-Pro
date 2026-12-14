@@ -7,10 +7,11 @@ const grabTaskModel = require('../grab-task-model.js');
 const grabAuthPresentation = require('../grab-auth-presentation.js');
 const grabVerificationEngine = require('../grab-verification-engine.js');
 
-const contentSource = readFileSync(resolve(__dirname, '..', 'content-grab.js'), 'utf8');
-const pageUiSource = readFileSync(resolve(__dirname, '..', 'grab-page-ui.css'), 'utf8');
-const adapterSource = contentSource.slice(0, contentSource.indexOf('const grabEngine ='));
-const domUiSource = contentSource.slice(contentSource.indexOf('// DOM UI Interactions'));
+const domAdapterSource = readFileSync(resolve(__dirname, '..', 'grab-dom-adapter.js'), 'utf8');
+const radarUiSource = readFileSync(resolve(__dirname, '..', 'grab-radar-ui.js'), 'utf8');
+const lightUiSource = readFileSync(resolve(__dirname, '..', 'grab-page-ui.css'), 'utf8');
+const radarCssSource = readFileSync(resolve(__dirname, '..', 'grab-radar-ui.css'), 'utf8');
+const pageUiSource = `${lightUiSource}\n${radarCssSource}`;
 
 function dataKey(attributeName) {
   return attributeName.slice(5).replace(/-([a-z])/g, (_, letter) => letter.toUpperCase());
@@ -470,8 +471,8 @@ function loadAdapter(document, options = {}) {
   context.stopGrab = options.stopGrab || (() => ({ running: false, phase: 'STOPPED' }));
   context.globalThis = context;
   context.window = context;
-  vm.runInContext(`${adapterSource}\n${domUiSource}\nglobalThis.grabNetworkMonitorForTest = grabNetworkMonitor;`, context, {
-    filename: 'content-grab-adapter.js'
+  vm.runInContext(`${domAdapterSource}\n${radarUiSource}\nglobalThis.grabNetworkMonitorForTest = grabNetworkMonitor;`, context, {
+    filename: 'grab-dom-adapter-and-radar-ui.js'
   });
   context.storageWritesForTest = storageWrites;
   context.storageSetAttemptsForTest = storageSetAttempts;
@@ -675,12 +676,60 @@ test('reopens collapsed and mini radar states when pointer capture retargets the
 });
 
 test('reduced-motion styling disables the redesigned panel animations', () => {
-  const reducedMotion = pageUiSource.slice(pageUiSource.indexOf('@media (prefers-reduced-motion: reduce)'));
+  const reducedMotion = radarCssSource.slice(radarCssSource.indexOf('@media (prefers-reduced-motion: reduce)'));
   assert.match(reducedMotion, /\.nju-grab-status-panel,/);
   assert.match(reducedMotion, /\.nju-grab-tutorial-tooltip,/);
   assert.match(reducedMotion, /\.nju-grab-tutorial-panel-shape,/);
   assert.match(reducedMotion, /animation:\s*none\s*!important/);
   assert.match(reducedMotion, /transition:\s*none\s*!important/);
+});
+
+test('mounts the course radar panel inside an open Shadow DOM host with isolated grab-radar-ui.css when supported', () => {
+  const root = new FakeElement('main', { classes: ['result-container'] });
+  const document = new FakeDocument([root]);
+  const shadowChildren = [];
+  const fakeShadow = {
+    children: shadowChildren,
+    appendChild(node) {
+      node.parentNode = fakeShadow;
+      node.isConnected = true;
+      shadowChildren.push(node);
+      return node;
+    },
+    querySelector(selector) {
+      if (selector.includes('data-nju-grab-radar-style')) {
+        return shadowChildren.find(child => child.getAttribute?.('data-nju-grab-radar-style') === 'true') || null;
+      }
+      if (selector === '#nju-grab-restore-btn') {
+        return shadowChildren.find(child => child.id === 'nju-grab-restore-btn') || null;
+      }
+      return null;
+    }
+  };
+  let shadowCreated = 0;
+  document.body.attachShadow = () => fakeShadow;
+  const origCreate = document.createElement.bind(document);
+  document.createElement = tagName => {
+    const el = origCreate(tagName);
+    el.attachShadow = ({ mode }) => {
+      assert.equal(mode, 'open');
+      shadowCreated += 1;
+      el.shadowRoot = fakeShadow;
+      return fakeShadow;
+    };
+    return el;
+  };
+  const adapter = loadAdapter(document);
+  adapter.chrome.runtime.getURL = relative => `chrome-extension://test/${relative}`;
+
+  const panel = adapter.ensureGrabPageStatusPanel();
+  assert.equal(shadowCreated, 1, 'should attach an open Shadow DOM root to the radar host');
+  assert.equal(shadowChildren.some(n => n.tagName === 'LINK' && n.href === 'chrome-extension://test/grab-radar-ui.css'), true);
+  assert.equal(shadowChildren.includes(panel), true, 'radar panel must mount inside the shadow root');
+  assert.match(radarCssSource, /:host\s*\{\s*all:\s*initial;/, 'grab-radar-ui.css must isolate inherited host styles');
+
+  adapter.removeGrabPageStatusPanel();
+  assert.equal(document.body.children.some(child => child.id === 'nju-grab-radar-host'), false);
 });
 
 test('keeps capsule height independent from the ordinary collapsed panel rule', () => {
@@ -1585,7 +1634,7 @@ test('course page enhancements can be hidden persistently without changing the g
   assert.equal(monitorButton.isConnected, false, 'the row-level control must be removed too');
   assert.equal(row.classList.contains('nju-grab-enhanced'), false);
   assert.equal(actions.classList.contains('nju-grab-card-actions'), false);
-  assert.match(contentSource, /data-nju-grab-status-close/);
+  assert.match(radarUiSource, /data-nju-grab-status-close/);
 });
 
 test('dismisses the result dialog after a verified selection so later attempts are not blocked', async () => {
